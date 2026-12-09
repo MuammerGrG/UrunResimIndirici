@@ -264,9 +264,12 @@ public class DepoTestleri : IDisposable
 
             // Dosyalardan taşıma: .log.enc → tablo, dosya silinir; ikinci kez aktarılmaz
             var gun = simdi.AddDays(-2).ToString("yyyy-MM-dd");
-            var dosya = Path.Combine(Gunluk.Klasor, gun + Gunluk.Uzanti);
+            // Ayrı klasör: başka test sınıfları Gunluk.Klasor'e paralel yazabiliyor (sayım kayıyordu)
+            var tasKlasor = Path.Combine(Path.GetTempPath(), "pgtas_" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(tasKlasor);
+            var dosya = Path.Combine(tasKlasor, gun + Gunluk.Uzanti);
             File.WriteAllText(dosya, Gunluk.Sifrele("09:15:00 [arayuz] dosyadan gelen satır") + "\n" + Gunluk.Sifrele("09:16:00 [motor] ikinci") + "\n");
-            Assert.Equal((1, 2), pg.GunlukDosyalariniTasi(new[] { Gunluk.Klasor }));
+            Assert.Equal((1, 2), pg.GunlukDosyalariniTasi(new[] { tasKlasor }));
             Assert.False(File.Exists(dosya));
             Assert.Contains("09:15:00 [arayuz] dosyadan gelen satır", pg.LogOku(gun));
 
