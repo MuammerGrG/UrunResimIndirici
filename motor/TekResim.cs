@@ -220,7 +220,7 @@ public static class TekResim
             {
                 SKEncodedImageFormat.Jpeg => "jpg", SKEncodedImageFormat.Png => "png", SKEncodedImageFormat.Webp => "webp",
                 SKEncodedImageFormat.Gif => "gif", SKEncodedImageFormat.Bmp => "bmp", SKEncodedImageFormat.Ico => "ico",
-                SKEncodedImageFormat.Heif => "heif", SKEncodedImageFormat.Avif => "avif", _ => kod.EncodedFormat.ToString().ToLowerInvariant(),
+                SKEncodedImageFormat.Heif => "heif", _ => kod.EncodedFormat.ToString().ToLowerInvariant(),
             };
         }
         catch { return ""; }
