@@ -301,6 +301,8 @@ public static class Arsiv
         try
         {
             var y = Path.Combine(firmaKlasor, MetaDosyasi);
+            // Windows'ta gizli dosyanın üzerine yazılamaz (UnauthorizedAccess): önce öznitelik kaldırılır
+            if (File.Exists(y)) File.SetAttributes(y, FileAttributes.Normal);
             var o = new JsonObject { ["surum"] = 1, ["sonIs"] = sonIs.ToString("yyyy-MM-dd'T'HH:mm:ss", Py.CI) };
             File.WriteAllText(y, o.ToJsonString());
             try { File.SetAttributes(y, File.GetAttributes(y) | FileAttributes.Hidden); } catch { }

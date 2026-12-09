@@ -461,14 +461,18 @@ public static class Pro
     /// </summary>
     internal static void AcikMiDenetle(string dbYolu)
     {
-        foreach (var ek in new[] { "-wal", "-shm" })
+        // Boş olmayan -wal: ana dosyaya yazılmamış değişiklik var (Pro açık ya da düzgün kapanmamış) → dokunma
+        var wal = new FileInfo(dbYolu + "-wal");
+        if (wal.Exists && wal.Length > 0) throw new HataMesaji(KilitMesaji);
+        // -shm: salt okunur bir okuyucu kapanınca dolu -shm kalabilir; bu yüzden boyutuna değil, birinin açık
+        // tutup tutmadığına bakılır (çalışan Pro -shm'yi açık tutar). Ana dosya da paylaşımsız açılabilmeli.
+        foreach (var y in new[] { dbYolu + "-shm", dbYolu })
         {
-            var f = new FileInfo(dbYolu + ek);
-            if (f.Exists && f.Length > 0) throw new HataMesaji(KilitMesaji);
+            if (!File.Exists(y)) continue;
+            try { using var fs = new FileStream(y, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) { throw new HataMesaji(KilitMesaji); }
+            catch (UnauthorizedAccessException) { throw new HataMesaji("Pro veritabanına yazma izni yok; dokunulmadı."); }
         }
-        try { using var fs = new FileStream(dbYolu, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
-        catch (IOException) { throw new HataMesaji(KilitMesaji); }
-        catch (UnauthorizedAccessException) { throw new HataMesaji("Pro veritabanına yazma izni yok; dokunulmadı."); }
     }
 
     /// <summary>Kurulu bir Pro veritabanında yerinde demo temizliği. Yazma kilidi alınır, zaman damgalı yedek

@@ -733,8 +733,8 @@ public static class Kvkk
         return (hepsi.Select(x => x.ad).ToList(), golge);
     }
 
-    static List<(string ad, bool notNull)> SqliteSutunlar(SqliteConnection c, string tablo) =>
-        Satirlar(c, $"PRAGMA table_info({Q(tablo)})").Select(r => ((string)r[1], Convert.ToInt64(r[3]) != 0)).ToList();
+    static List<(string ad, bool notNull)> SqliteSutunlar(SqliteConnection c, string tablo, SqliteTransaction t) =>
+        Satirlar(c, $"PRAGMA table_info({Q(tablo)})", t).Select(r => ((string)r[1], Convert.ToInt64(r[3]) != 0)).ToList();
 
     /// <summary>Resim yollarındaki Windows kullanıcı adı: C:\Users\&lt;ad&gt;\… → C:\Users\kullanici\…</summary>
     static void KullaniciYoluMaskele(SqliteConnection c, string tablo, string sutun, SqliteTransaction t)
@@ -773,7 +773,7 @@ public static class Kvkk
                         if (tablo.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase)) continue;
                         if (SqliteSaklanan.Contains(tablo))
                         {
-                            var sut = SqliteSutunlar(c, tablo);
+                            var sut = SqliteSutunlar(c, tablo, t);
                             foreach (var (ad, notNull) in sut)
                             {
                                 if (KisiSutunu.IsMatch(ad))
@@ -920,7 +920,7 @@ public static class Kvkk
                             if (tablo.StartsWith("sqlite_stat", StringComparison.OrdinalIgnoreCase)) Calistir(c, $"DELETE FROM {Q(tablo)}", t);
                             continue;
                         }
-                        var sut = SqliteSutunlar(c, tablo);
+                        var sut = SqliteSutunlar(c, tablo, t);
                         if (sut.Any(x => x.ad == "key") && sut.Any(x => x.ad == "value") && DukkanTablosu.IsMatch(tablo))
                         {
                             // settings(key, value): dükkân adı / telefon / kişisel ayarlar
