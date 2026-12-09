@@ -37,6 +37,10 @@ contextBridge.exposeInMainWorld('api', {
     ad: (y) => ipcRenderer.invoke('yol:ad', y),
     gecici: (ad) => ipcRenderer.invoke('yol:gecici', ad),
   },
+  tek: {
+    panoyaResim: (y) => ipcRenderer.invoke('tek:panoyaResim', y),
+    panodanResim: () => ipcRenderer.invoke('tek:panodanResim'),
+  },
   disari: (url) => ipcRenderer.invoke('disari', url),
   surum: () => ipcRenderer.invoke('surum'),
   tema: (t) => ipcRenderer.invoke('tema', t),

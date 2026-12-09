@@ -24,6 +24,14 @@ bulamazsa **Ayarlar → Eski sürümün ayarlarını içe aktar** ile `ayarlar.j
 4. **POS çıktısı** — `.sql` yedeği ya da Pro veritabanı, `Firmalar\<firma>` klasörüne yazılır.
 
 ### Araçlar
+- **Tek Resim** — listeden, firmadan ve POS çıktısından bağımsız: bir ürün adı ya da kelime yaz, tek
+  resim al. Kaynak **Ürün resmi (web)** (DuckDuckGo / Bing, lisansı bilinmez) ya da **Stok resim
+  (ücretsiz)**: Openverse ve Wikimedia Commons anahtarsız; Pexels / Pixabay yalnızca Ayarlar'a kendi
+  ücretsiz anahtarını girersen. Her adayda kaynak, lisans ve yazar yazar; stok resim kaydedilirken yanına
+  `<ad>_atif.txt` atıf dosyası yazılır (ya da **Atıfı kopyala**). Resim indirildiği boyutta kaydedilir
+  (JPG / PNG aynen, WebP vb. PNG'ye çevrilir); istersen **Boyutlandır** ile 600×600 kare. **Kaydet…**,
+  **Panoya kopyala** ve **Kütüphaneye ekle** (seçilen kategoriye .jpg). Kendi resmini sürükleyip ya da
+  Ctrl+V ile yapıştırıp da kaydedebilirsin.
 - **Müzik İndirici** — YouTube'dan MP3 (128 / 192 / 320 kbps): tek parça ya da bağlantı, sanatçının en
   iyileri, YouTube listesi, Spotify listesi / albümü (herkese açık sayfadan, anahtarsız) ve ülkeye göre
   YouTube Top 50. Canlı, remix, cover gibi sürümler atlanır; her sanatçıya ayrı klasör, var olan şarkılar

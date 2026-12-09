@@ -490,6 +490,10 @@ public static class Komutlar
                 return new JsonObject { ["metin"] = metin, ["hedef"] = hedef.Length > 0 ? hedef : null, ["dosya"] = dosya };
             }
 
+            // ---------------------------------------------------------- Tek Resim (bağımsız mod, TekResim.cs)
+            case var tek when tek.StartsWith("tek_", StringComparison.Ordinal):
+                return await TekResim.Yurut(komut, a, c);
+
             default:
                 throw new HataMesaji($"Bilinmeyen komut: {komut}");
         }
