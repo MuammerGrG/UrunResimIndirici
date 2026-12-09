@@ -59,7 +59,8 @@ public static class Program
             if (komut == "iptal")
             {
                 var hedef = arg["id"]?.GetValue<long>() ?? 0;
-                if (Isler.TryGetValue(hedef, out var c)) c.Cancel();
+                // İş tam bu anda bitip CTS'sini kapatmış olabilir: iptal sessizce yok sayılır (motor çökmesin)
+                if (Isler.TryGetValue(hedef, out var c)) IptalEt(c);
                 Gonder(new { id, tamam = true, sonuc = (object)null });
                 continue;
             }
@@ -72,9 +73,16 @@ public static class Program
         // Giriş kapandı: arayüz kapanmıştır, işleri durdur. (Denemede MOTOR_BEKLE=1 ise bitmelerini bekle.)
         if (Environment.GetEnvironmentVariable("MOTOR_BEKLE") == "1")
             try { await Task.WhenAll(gorevler).WaitAsync(TimeSpan.FromSeconds(180)); } catch { }
-        foreach (var c in Isler.Values) c.Cancel();
+        foreach (var c in Isler.Values) IptalEt(c);
         try { await Task.WhenAll(gorevler).WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
         return 0;
+    }
+
+    static void IptalEt(CancellationTokenSource c)
+    {
+        try { c.Cancel(); }
+        catch (ObjectDisposedException) { }
+        catch (AggregateException) { }   // iptal geri çağrısındaki hata motoru düşürmesin
     }
 
     static async Task Calistir(long id, string komut, JsonObject arg, CancellationToken t)

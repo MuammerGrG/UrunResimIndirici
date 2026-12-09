@@ -281,6 +281,26 @@ public static class Sql
         return dump.Substring(0, e) + $"\n#\n# Data for table \"{tablo}\"\n#\n\n" + blok + dump.Substring(e);
     }
 
+    /// <summary>Çıktı, müşterinin kaynak dökümünün üzerine yazılamaz (aynı dosya).</summary>
+    public static void KaynakCiktiDenetle(string kaynak, string cikti)
+    {
+        if (string.IsNullOrWhiteSpace(kaynak) || string.IsNullOrWhiteSpace(cikti)) return;
+        if (string.Equals(Path.GetFullPath(kaynak), Path.GetFullPath(cikti), StringComparison.OrdinalIgnoreCase))
+            throw new HataMesaji("Çıktı, müşterinin kaynak SQL yedeğinin üzerine yazılamaz; başka bir teslim klasörü seç.");
+    }
+
+    /// <summary>Önce &lt;yol&gt;.tmp'ye yazar, sonra yerine taşır (yarım dosya kalmaz).</summary>
+    public static void AtomikYaz(string yol, byte[] veri)
+    {
+        var gecici = yol + ".tmp";
+        try
+        {
+            File.WriteAllBytes(gecici, veri);
+            File.Move(gecici, yol, true);
+        }
+        finally { if (File.Exists(gecici)) try { File.Delete(gecici); } catch { } }
+    }
+
     public static string FirmaAdiBul(string dumpYolu)
     {
         string dump;
@@ -357,6 +377,7 @@ public static class Sql
         if (fiyat <= 0) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
         elle ??= new();
         sabitler ??= new();
+        KaynakCiktiDenetle(dumpYolu, ciktiYolu);
         var (dump, crlf) = DumpOku(dumpYolu);
         var kSut = SutunlariBul(dump, KategoriTablo);
         var uSut = SutunlariBul(dump, UrunTablo);
@@ -459,7 +480,7 @@ public static class Sql
         int kalan = 0;
         foreach (var r in dump.EnumerateRunes()) if (r.Value > 127) kalan++;
         var cp = Encoding.GetEncoding(1254, new EncoderReplacementFallback("?"), new DecoderReplacementFallback("?"));
-        File.WriteAllBytes(ciktiYolu, cp.GetBytes(dump));
+        AtomikYaz(ciktiYolu, cp.GetBytes(dump));
         log($"SQL yazıldı: {ciktiYolu}  ({katSira.Count} kategori, {uid} ürün, {fiyatli} ürün menü fiyatıyla, {uid - fiyatli} ürün {Metin.Sayi(fiyat)} TL)");
         if (kalan > 0) log($"Not: INSERT dışındaki yorum satırlarında {kalan} Türkçe karakter kaldı (önemsiz).");
         if (eksik.Count > 0)

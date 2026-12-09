@@ -55,6 +55,7 @@ public static class Satis
     {
         log ??= _ => { };
         if (fiyat <= 0) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
+        Sql.KaynakCiktiDenetle(dumpYolu, ciktiYolu);
         var (dump, crlf) = Sql.DumpOku(dumpYolu);
         List<Sutun> Sut(string t)
         {
@@ -135,7 +136,7 @@ public static class Satis
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(ciktiYolu)));
         if (crlf) dump = dump.Replace("\n", "\r\n");
         var cp = Encoding.GetEncoding(1254, new EncoderReplacementFallback("?"), new DecoderReplacementFallback("?"));
-        File.WriteAllBytes(ciktiYolu, cp.GetBytes(dump));
+        Sql.AtomikYaz(ciktiYolu, cp.GetBytes(dump));
         log($"Satış SQL'i yazıldı: {ciktiYolu}  ({katSira.Count} kategori, {uid} ürün, {bid} hızlı satış butonu; " +
             $"{fiyatli} ürün menü fiyatıyla, {varsayilanFiyatli} ürün {Metin.Sayi(fiyat)} TL)");
         log("Eski ürünler, kategoriler ve hızlı satış butonları silindi. Barkodsuz ürünlerin barkodu: " + BarkodOnEk + "xxxxxx");
