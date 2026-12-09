@@ -81,7 +81,7 @@ public static class Kvkk
     //  imha kaydı
     // =====================================================================================================
     static string _kayitYolu;
-    /// <summary>Uygulama veri klasöründeki yalnızca-ekleme "imha_kaydi" dosyası (VERI_KLASORU ya da %LOCALAPPDATA%\UrunResimIndirici).</summary>
+    /// <summary>Yedek modda yalnızca-ekleme "imha_kaydi" dosyası (VERI_KLASORU ya da %LOCALAPPDATA%\UrunResimIndirici).</summary>
     public static string KayitYolu
     {
         get
@@ -104,7 +104,11 @@ public static class Kvkk
 
     static readonly object KayitKilit = new();
 
-    /// <summary>Kayda bir satır ekler (JSON). Kişisel veri içermez: firma adı yerine kod, dosya adları tarafsız.</summary>
+    /// <summary>
+    /// Kayda bir satır ekler. Kişisel veri içermez: firma adı yerine kod, dosya adları tarafsız.
+    /// Veritabanı açıksa yalnızca-ekleme "imha_kaydi" tablosuna (UPDATE / DELETE tetikleyiciyle reddedilir), değilse
+    /// (ya da yazılamazsa) imha_kaydi.txt dosyasına; dosyadakiler veritabanı açılınca oraya taşınır.
+    /// </summary>
     public static void KayitEkle(ImhaRaporu r)
     {
         var o = new JsonObject
@@ -115,6 +119,20 @@ public static class Kvkk
             ["tablolar"] = new JsonArray(r.Tablolar.Select(x => (JsonNode)new JsonObject { ["tablo"] = x.tablo, ["satir"] = x.satir }).ToArray()),
             ["yontem"] = r.Yontem,
         };
+        var depo = Depo.Etkin;
+        try { depo.ImhaEkle(o); }
+        catch (Exception e) when (depo != Depo.Dosya)
+        {
+            Gunluk.Yaz($"Uyarı: imha kaydı veritabanına yazılamadı ({e.GetType().Name}); dosyaya yazıldı.");
+            DosyayaEkle(o);
+        }
+    }
+
+    /// <summary>Taşınmış (veritabanına aktarılmış) imha satırlarının kalıcı yedeği.</summary>
+    public static string TasinanYolu => Path.Combine(Path.GetDirectoryName(KayitYolu) ?? ".", "imha_kaydi.tasindi.txt");
+
+    internal static void DosyayaEkle(JsonObject o)
+    {
         lock (KayitKilit)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(KayitYolu));
@@ -124,17 +142,29 @@ public static class Kvkk
         }
     }
 
-    public static List<JsonObject> KayitOku()
+    /// <summary>Dosyadaki satırlar (önce veritabanına taşınmış yedek, sonra bekleyenler).</summary>
+    internal static List<JsonObject> DosyadanOku(bool tasinanlarDahil = true)
     {
         var l = new List<JsonObject>();
-        try
-        {
-            if (!File.Exists(KayitYolu)) return l;
-            foreach (var s in File.ReadAllLines(KayitYolu, Encoding.UTF8))
-                try { if (JsonNode.Parse(s) is JsonObject o) l.Add(o); } catch { }
-        }
-        catch { }
+        foreach (var yol in tasinanlarDahil ? new[] { TasinanYolu, KayitYolu } : new[] { KayitYolu })
+            try
+            {
+                if (!File.Exists(yol)) continue;
+                foreach (var s in File.ReadAllLines(yol, Encoding.UTF8))
+                    try { if (JsonNode.Parse(s) is JsonObject o) l.Add(o); } catch { }
+            }
+            catch { }
         return l;
+    }
+
+    public static List<JsonObject> KayitOku()
+    {
+        try { return Depo.Etkin.ImhaOku(); }
+        catch (Exception e) when (Depo.Etkin != Depo.Dosya)
+        {
+            Gunluk.Yaz($"Uyarı: imha kaydı veritabanından okunamadı ({e.GetType().Name}); dosyadaki gösteriliyor.");
+            return DosyadanOku();
+        }
     }
 
     // =====================================================================================================

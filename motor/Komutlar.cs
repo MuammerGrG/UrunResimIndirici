@@ -491,25 +491,80 @@ public static class Komutlar
                 };
             }
 
-            // ---------------------------------------------------------- şifreli günlükler
+            // ---------------------------------------------------------- ayarlar (API anahtarları şifreli; Electron ana süreci okur/yazar)
+            case "ayar_oku":
+            {
+                var o = Depo.AyarOku();
+                o["_depo"] = Depo.Etkin.Tur;
+                return o;
+            }
+
+            case "ayar_yaz":
+            {
+                if (a["ayar"] is not JsonObject yeni) throw new HataMesaji("Ayar gönderilmedi.");
+                yeni.Remove("_depo");
+                var o = Depo.AyarYaz(yeni);
+                o["_depo"] = Depo.Etkin.Tur;
+                return o;
+            }
+
+            // ---------------------------------------------------------- yerel veritabanı (PostgreSQL)
+            case "vt_baslat":
+            {
+                if (!B(a, "kullan", true))
+                {
+                    Veritabani.Kapali = true;
+                    if (Depo.PgMi) await Task.Run(() => Veritabani.Durdur());
+                    return Veritabani.DurumJson();
+                }
+                Veritabani.Kapali = false;
+                return await Veritabani.Baslat(B(a, "indir", true));
+            }
+
+            case "vt_durum":
+                return Veritabani.DurumJson();
+
+            case "vt_yeniden":
+                return await Veritabani.Yeniden();
+
+            case "vt_yedek":
+            {
+                var hedef = await Veritabani.Yedek(S(a, "hedef"), c.T);
+                c.Log($"Veritabanı yedeği alındı: {hedef} (şifreli API anahtarları ve şifreli günlükler içerir).");
+                return new JsonObject { ["hedef"] = hedef };
+            }
+
+            // ---------------------------------------------------------- günlükler (veritabanında ya da şifreli dosyada)
+            case "log_yaz":
+                Gunluk.Yaz(S(a, "mesaj"), S(a, "kaynak", "arayuz"));
+                return null;
+
             case "log_gunler":
+                await Veritabani.Gerekirse();
                 return new JsonObject
                 {
-                    ["klasor"] = Gunluk.Klasor,
+                    ["klasor"] = Depo.PgMi ? "PostgreSQL (gunluk tablosu, mesajlar şifreli)" : Gunluk.Klasor,
                     ["gunler"] = new JsonArray(Gunluk.Gunler().Select(x => (JsonNode)x).ToArray()),
+                    ["saklama"] = Gunluk.SaklamaGun,
                 };
 
             case "log_coz":
             {
                 var dosya = S(a, "dosya");
-                if (dosya.Length == 0)
+                string metin;
+                if (dosya.Length > 0)
+                {
+                    if (!File.Exists(dosya)) throw new HataMesaji("Günlük dosyası bulunamadı: " + dosya);
+                    metin = Gunluk.DosyaCoz(dosya);
+                }
+                else
                 {
                     var gun = S(a, "gun");
                     if (!System.Text.RegularExpressions.Regex.IsMatch(gun, @"^\d{4}-\d{2}-\d{2}$")) throw new HataMesaji("Gün seçilmedi.");
-                    dosya = Path.Combine(Gunluk.Klasor, gun + Gunluk.Uzanti);
+                    await Veritabani.Gerekirse();
+                    metin = Depo.Etkin.LogOku(gun) ?? throw new HataMesaji("Bu güne ait günlük yok: " + gun);
+                    dosya = Depo.PgMi ? "PostgreSQL" : Gunluk.DosyaYolu(DateTime.ParseExact(gun, "yyyy-MM-dd", Py.CI));
                 }
-                if (!File.Exists(dosya)) throw new HataMesaji("Günlük dosyası bulunamadı: " + dosya);
-                var metin = Gunluk.DosyaCoz(dosya);
                 var hedef = S(a, "hedef");
                 if (hedef.Length > 0) await File.WriteAllTextAsync(hedef, metin, new System.Text.UTF8Encoding(true), c.T);
                 return new JsonObject { ["metin"] = metin, ["hedef"] = hedef.Length > 0 ? hedef : null, ["dosya"] = dosya };
@@ -565,7 +620,8 @@ public static class Komutlar
             }
 
             case "kvkk_kayit":
-                return new JsonObject { ["yol"] = Kvkk.KayitYolu, ["satirlar"] = new JsonArray(Kvkk.KayitOku().Select(x => (JsonNode)x).ToArray()) };
+                await Veritabani.Gerekirse();
+                return new JsonObject { ["yol"] = Depo.Etkin.ImhaYeri, ["satirlar"] = new JsonArray(Kvkk.KayitOku().Select(x => (JsonNode)x).ToArray()) };
 
             case "anonim_kopya":
             {

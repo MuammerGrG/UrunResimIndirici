@@ -5,17 +5,18 @@ using System.Text.RegularExpressions;
 namespace UrunMotor;
 
 /// <summary>
-/// Şifreli günlük (log) dosyaları: &lt;kurulum klasörü&gt;\log\yyyy-MM-dd.log.enc, yazılamıyorsa
-/// %LOCALAPPDATA%\UrunResimIndirici\log. Her satır ayrı AES-GCM ile şifrelenir ve base64 yazılır:
-///   base64( nonce[12] | etiket[16] | şifreli metin )
-/// Anahtar programın içindeki sabitten türetilir: bu gerçek gizlilik değil, dosyaların düz okunmasını engelleyen
-/// bir karartmadır. API anahtarları yazılmadan önce maskelenir. 30 günden eski dosyalar silinir.
-/// Aynı biçimi arayüz (arayuz/gunluk.js) de yazar; ikisi aynı dosyaya satır satır ekler.
+/// Günlük (log). Satırlar maskelenir (API anahtarları yazılmaz) ve etkin depoya (<see cref="Depo"/>) gider:
+///   - PostgreSQL açıkken "gunluk" tablosuna; mesaj sütunu uygulama anahtarıyla (AES-GCM) şifreli;
+///   - yedek modda şifreli dosyalara: &lt;kurulum klasörü&gt;\log\yyyy-MM-dd.log.enc, yazılamıyorsa
+///     %LOCALAPPDATA%\UrunResimIndirici\log. Her satır ayrı AES-GCM: base64( nonce[12] | etiket[16] | şifreli metin ).
+///     Dosya anahtarı programın içindeki sabitten türetilir (karartma). Arayüz (arayuz/gunluk.js), motor çalışmıyorken
+///     aynı biçimde yazar. Veritabanı açılınca bu dosyalar oraya taşınıp silinir.
+/// Saklama süresi 15 gündür (günlüklerde dükkân adları geçer; KVKK saklama süresiyle aynı), açılışta eskiler silinir.
 /// </summary>
 public static class Gunluk
 {
     const string Sabit = "UrunResimIndirici/gunluk/v1:7d1f0c9a-2b84-4e5c-9a31-6f0e8b2d4c17";
-    public const int SaklamaGun = 30;
+    public const int SaklamaGun = 15;
     public const string Uzanti = ".log.enc";
 
     static readonly byte[] Anahtar = SHA256.HashData(Encoding.UTF8.GetBytes(Sabit));
@@ -141,39 +142,72 @@ public static class Gunluk
 
     public static string DosyaYolu(DateTime gun) => Path.Combine(Klasor, gun.ToString("yyyy-MM-dd", Py.CI) + Uzanti);
 
-    /// <summary>Satırı (maskeleyip, zaman damgasıyla) bugünün dosyasına şifreli ekler. Hata fırlatmaz.</summary>
+    /// <summary>Satırı maskeleyip etkin depoya (veritabanı ya da şifreli dosya) yazar. Hata fırlatmaz.</summary>
     public static void Yaz(string mesaj, string kaynak = "motor")
+    {
+        var simdi = DateTime.Now;
+        string m;
+        try { m = Maskele(mesaj); } catch { return; }
+        try { Depo.Etkin.LogEkle(simdi, kaynak, m); }
+        catch { DosyayaYaz(simdi, kaynak, m); }
+    }
+
+    /// <summary>Maskelenmiş satırı o günün şifreli dosyasına ekler (yedek mod). Hata fırlatmaz.</summary>
+    public static void DosyayaYaz(DateTime zaman, string kaynak, string maskeli)
     {
         try
         {
-            var simdi = DateTime.Now;
-            var satir = Sifrele($"{simdi:HH:mm:ss} [{kaynak}] {Maskele(mesaj)}");
+            var satir = Sifrele($"{zaman:HH:mm:ss} [{kaynak}] {maskeli}");
             lock (Kilit)
             {
-                var yol = DosyaYolu(simdi);
+                var yol = DosyaYolu(zaman);
                 Directory.CreateDirectory(Path.GetDirectoryName(yol));
                 using (var fs = new FileStream(yol, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
                 {
                     var b = Encoding.UTF8.GetBytes(satir + "\n");
                     fs.Write(b, 0, b.Length);
                 }
-                if (!_temizlendi) { _temizlendi = true; EskileriSil(simdi); }
+                if (!_temizlendi) { _temizlendi = true; EskileriSil(zaman); }
             }
         }
         catch { /* günlük yazılamaması işi durdurmamalı */ }
     }
 
-    /// <summary>30 günden eski *.log.enc dosyalarını siler; silinen sayısını döner.</summary>
-    public static int EskileriSil(DateTime simdi)
+    /// <summary>Günlük dosyalarının olabileceği klasörler (kurulum\log ve %LOCALAPPDATA%\…\log), var olanlar.</summary>
+    public static List<string> TumKlasorler()
+    {
+        var l = new List<string>();
+        foreach (var k in new[] { Klasor, YedekKlasor() })
+            if (Directory.Exists(k) && !l.Any(x => string.Equals(Path.GetFullPath(x), Path.GetFullPath(k), StringComparison.OrdinalIgnoreCase))) l.Add(k);
+        return l;
+    }
+
+    static IEnumerable<string> GunlukDosyalari()
+    {
+        foreach (var k in TumKlasorler())
+        {
+            string[] d;
+            try { d = Directory.GetFiles(k, "*" + Uzanti); } catch { continue; }
+            foreach (var f in d)
+                if (Regex.IsMatch(Path.GetFileName(f)[..^Uzanti.Length], @"^\d{4}-\d{2}-\d{2}$")) yield return f;
+        }
+    }
+
+    /// <summary>O güne ait şifreli günlük dosyaları (iki klasörde de olabilir).</summary>
+    public static List<string> GunDosyalari(string gun) =>
+        GunlukDosyalari().Where(f => Path.GetFileName(f)[..^Uzanti.Length] == gun).ToList();
+
+    /// <summary>Saklama süresinden eski *.log.enc dosyalarını siler; silinen sayısını döner.</summary>
+    public static int EskileriSil(DateTime simdi, int gun = SaklamaGun)
     {
         int n = 0;
         try
         {
-            foreach (var f in Directory.GetFiles(Klasor, "*" + Uzanti))
+            foreach (var f in GunlukDosyalari().ToList())
             {
                 var ad = Path.GetFileName(f)[..^Uzanti.Length];
                 if (DateTime.TryParseExact(ad, "yyyy-MM-dd", Py.CI, System.Globalization.DateTimeStyles.None, out var g)
-                    && (simdi.Date - g.Date).TotalDays > SaklamaGun)
+                    && (simdi.Date - g.Date).TotalDays > gun)
                     try { File.Delete(f); n++; } catch { }
             }
         }
@@ -181,14 +215,30 @@ public static class Gunluk
         return n;
     }
 
-    /// <summary>Var olan günlük günleri (yeniden eskiye).</summary>
-    public static List<string> Gunler()
+    /// <summary>Dosyalardaki günlük günleri (yeniden eskiye).</summary>
+    public static List<string> DosyaGunleri()
     {
         try
         {
-            return Directory.GetFiles(Klasor, "*" + Uzanti).Select(f => Path.GetFileName(f)[..^Uzanti.Length])
-                .Where(x => Regex.IsMatch(x, @"^\d{4}-\d{2}-\d{2}$")).OrderByDescending(x => x, StringComparer.Ordinal).ToList();
+            return GunlukDosyalari().Select(f => Path.GetFileName(f)[..^Uzanti.Length]).Distinct()
+                .OrderByDescending(x => x, StringComparer.Ordinal).ToList();
         }
         catch { return new(); }
+    }
+
+    /// <summary>Günlük olan günler (etkin depodan; yeniden eskiye).</summary>
+    public static List<string> Gunler()
+    {
+        try { return Depo.Etkin.LogGunleri(); }
+        catch { return DosyaGunleri(); }
+    }
+
+    /// <summary>"HH:mm:ss [kaynak] mesaj" satırını ayırır (dosyadan veritabanına taşırken).</summary>
+    internal static (TimeSpan saat, string kaynak, string mesaj) SatirAyir(string satir)
+    {
+        var m = Regex.Match(satir ?? "", @"^(\d{2}):(\d{2}):(\d{2}) \[([^\]]*)\] ?(.*)$", RegexOptions.Singleline);
+        if (!m.Success) return (TimeSpan.Zero, "?", satir ?? "");
+        return (new TimeSpan(int.Parse(m.Groups[1].Value, Py.CI), int.Parse(m.Groups[2].Value, Py.CI), int.Parse(m.Groups[3].Value, Py.CI)),
+            m.Groups[4].Value, m.Groups[5].Value);
     }
 }

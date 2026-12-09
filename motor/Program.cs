@@ -41,6 +41,9 @@ public static class Program
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         if (args.Length > 0 && args[0] == "--surum") { Console.WriteLine(Surum); return 0; }
 
+        // Başlattığımız araçlar (pg_ctl → postgres sunucusu, yt-dlp …) motorun stdin/stdout borularını miras almasın:
+        // yoksa sunucu çalıştıkça arayüz motorun kapandığını göremez.
+        StdKalitimKapat();
         _cikis = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = false, NewLine = "\n" };
         var giris = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         Gonder(new { olay = "hazir", surum = Surum });
@@ -75,7 +78,28 @@ public static class Program
             try { await Task.WhenAll(gorevler).WaitAsync(TimeSpan.FromSeconds(180)); } catch { }
         foreach (var c in Isler.Values) IptalEt(c);
         try { await Task.WhenAll(gorevler).WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
+        // Günlük kuyruğu yazılır, veritabanı (bu süreç başlattıysa) durdurulur
+        try { Veritabani.Durdur(); } catch { }
         return 0;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr GetStdHandle(int n);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetHandleInformation(IntPtr h, uint maske, uint bayrak);
+
+    static void StdKalitimKapat()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            foreach (var n in new[] { -10, -11, -12 })   // STD_INPUT / OUTPUT / ERROR
+            {
+                var h = GetStdHandle(n);
+                if (h != IntPtr.Zero && h != new IntPtr(-1)) SetHandleInformation(h, 1 /* HANDLE_FLAG_INHERIT */, 0);
+            }
+        }
+        catch { }
     }
 
     static void IptalEt(CancellationTokenSource c)

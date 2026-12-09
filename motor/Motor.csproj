@@ -36,6 +36,8 @@
     <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
     <!-- KVKK: firma arşiv anahtarlarını Windows DPAPI ile korumak için -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <!-- Yerel PostgreSQL istemcisi (MIT) -->
+    <PackageReference Include="Npgsql" Version="8.0.5" />
   </ItemGroup>
 
 </Project>
