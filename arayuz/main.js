@@ -151,14 +151,25 @@ function motorBaslat() {
   });
 }
 
-async function motorIstek(komut, arg, id) {
-  if (!motor.surec) motorBaslat();
-  const h = await motor.hazir;
-  if (h && h.hata) throw { hata: 'Motor başlatılamadı: ' + h.hata, kod: 'motor' };
-  return new Promise((coz, reddet) => {
-    motor.bekleyen.set(id, { coz, reddet });
+// İstek motora gönderilir; cevap gelince geri.coz(sonuc) / geri.reddet({hata, kod}) çağrılır.
+// (Cevap, log olaylarıyla aynı stdout sırasında işlendiği için loglardan önce görünmez.)
+async function motorGonder(komut, arg, id, geri) {
+  try {
+    if (!motor.surec) motorBaslat();
+    const h = await motor.hazir;
+    if (h && h.hata) throw { hata: 'Motor başlatılamadı: ' + h.hata, kod: 'motor' };
+    if (!motor.surec) throw { hata: 'Motor çalışmıyor; işlemi tekrar başlat.', kod: 'motor' };
+    motor.bekleyen.set(id, geri);
     motor.surec.stdin.write(JSON.stringify({ id, komut, arg }) + '\n');
-  });
+  } catch (h) {
+    motor.bekleyen.delete(id);
+    geri.reddet(h && h.hata ? h : { hata: String(h?.message || h), kod: 'motor' });
+  }
+}
+
+// Ana süreç içinden beklemek için (Promise)
+function motorIstek(komut, arg, id) {
+  return new Promise((coz, reddet) => { motorGonder(komut, arg, id, { coz, reddet }); });
 }
 
 // ------------------------------------------------------------------ pencere
@@ -235,9 +246,17 @@ function ipc() {
   ipcMain.handle('ayar:eskiOtomatik', () => eskiyiOtomatikBul());
 
   let sayac = 0;
-  ipcMain.handle('motor:istek', async (_e, { komut, arg, id }) => {
+  // Cevap, loglarla AYNI kanaldan ('motor:olay', olay:'cevap') gider: böylece "HATA:" son loglardan önce görünmez.
+  // invoke yalnızca "alındı" döner.
+  ipcMain.handle('motor:istek', (e, { komut, arg, id }) => {
     const i = id || ++sayac + 1000000;
-    try { return { tamam: true, sonuc: await motorIstek(komut, arg || {}, i) }; } catch (h) { return { tamam: false, ...(h.hata ? h : { hata: String(h) }) }; }
+    const wc = e.sender;
+    const cevap = (r) => { if (!wc.isDestroyed()) wc.send('motor:olay', { olay: 'cevap', id: i, ...r }); };
+    motorGonder(komut, arg || {}, i, {
+      coz: (sonuc) => cevap({ tamam: true, sonuc }),
+      reddet: (h) => cevap({ tamam: false, ...(h && h.hata ? h : { hata: String(h), kod: '' }) }),
+    });
+    return { alindi: true, id: i };
   });
   ipcMain.handle('motor:yeniId', () => ++sayac);
   ipcMain.handle('motor:iptal', (_e, id) => { motor.surec?.stdin.write(JSON.stringify({ id: 0, komut: 'iptal', arg: { id } }) + '\n'); });

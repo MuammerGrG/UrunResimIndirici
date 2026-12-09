@@ -24,11 +24,13 @@ public static class Pro
     {
         public readonly SqliteConnection C;
         public SqliteTransaction Islem;
+        /// <summary>Kopyalanan şablonun yazmadan önceki journal_mode'u (wal ise sonunda geri verilir).</summary>
+        public string IlkJournal = "";
         public Db(string yol, bool salt = false)
         {
             C = new SqliteConnection(new SqliteConnectionStringBuilder
             {
-                DataSource = yol, Pooling = false,
+                DataSource = yol, Pooling = false, DefaultTimeout = 5,
                 Mode = salt ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite,
             }.ToString());
             C.Open();
@@ -75,25 +77,123 @@ public static class Pro
             }
             return l;
         }
-        public void Basla() { Islem ??= C.BeginTransaction(); }
+        /// <summary>BEGIN IMMEDIATE: yazma kilidi en başta alınır (Pro yazıyorsa hemen "kilitli" hatası).</summary>
+        public void Basla() { Islem ??= C.BeginTransaction(deferred: false); }
         public void Onayla() { Islem?.Commit(); Islem?.Dispose(); Islem = null; }
         public void Dispose() { try { Islem?.Rollback(); } catch { } Islem?.Dispose(); C.Dispose(); }
     }
 
+    // ------------------------------------------------------------------ güvenlik: kilit, yedek, bütünlük
+    public const string KilitMesaji = "SiparişMatik Pro veritabanı şu an kullanımda (kilitli). " +
+                                      "Pro programını (ve onu açan başka programları) kapatıp tekrar dene; veritabanına dokunulmadı.";
+
+    /// <summary>SQLITE_BUSY / SQLITE_LOCKED ya da Windows paylaşım ihlali (dosya başka programda açık).</summary>
+    internal static bool KilitliMi(Exception e) => e switch
+    {
+        SqliteException se => se.SqliteErrorCode is 5 or 6 ||
+                              (se.Message ?? "").Contains("database is locked", StringComparison.OrdinalIgnoreCase),
+        IOException io => (io.HResult & 0xFFFF) is 32 or 33,
+        _ => false,
+    };
+
+    static string Baglanti(string yol, SqliteOpenMode mod) =>
+        new SqliteConnectionStringBuilder { DataSource = yol, Pooling = false, Mode = mod }.ToString();
+
+    internal static string Butunluk(Db c) =>
+        string.Join("; ", c.Satirlar("PRAGMA integrity_check").Select(r => Convert.ToString(r[0], Py.CI)));
+
+    /// <summary>foreign_key_check satır sayısı; şema kontrole uygun değilse (ör. olmayan tabloya FK) -1.</summary>
+    internal static int FkIhlal(Db c)
+    {
+        try { return c.Satirlar("PRAGMA foreign_key_check").Count; }
+        catch (SqliteException e) when (!KilitliMi(e)) { return -1; }
+    }
+
+    /// <summary>SQLite yedekleme API'siyle tutarlı anlık kopya (-wal içeriği dahil, tek dosya).</summary>
+    static void AnlikKopya(string kaynak, string hedef)
+    {
+        using (var k = new SqliteConnection(Baglanti(kaynak, SqliteOpenMode.ReadOnly)))
+        using (var h = new SqliteConnection(Baglanti(hedef, SqliteOpenMode.ReadWriteCreate)))
+        {
+            k.Open();
+            h.Open();
+            k.BackupDatabase(h);
+        }
+        SqliteConnection.ClearAllPools();
+    }
+
+    public const int YedekSayisi = 3;
+
+    /// <summary>Yazmadan önce veritabanının YANINA zaman damgalı yedek: &lt;db&gt;.yedek-yyyyMMdd-HHmmss.
+    /// Yedekler müşteri kişisel verisi içerir (KVKK): en fazla son <paramref name="sakla"/> tanesi tutulur, eskiler silinir.</summary>
+    internal static string YedekAl(string dbYolu, int sakla = YedekSayisi)
+    {
+        string yedek;
+        while (true)
+        {
+            yedek = dbYolu + DateTime.Now.ToString("'.yedek-'yyyyMMdd'-'HHmmss", Py.CI);
+            if (!File.Exists(yedek)) break;
+            Thread.Sleep(1000 - DateTime.Now.Millisecond + 5);   // aynı saniyede ikinci yedek: adı tahmin edilebilir kalsın
+        }
+        try { AnlikKopya(dbYolu, yedek); }
+        catch (SqliteException e) when (!KilitliMi(e))
+        {
+            // Yedekleme API'si açamazsa (ör. salt okunur klasör) dosyaları olduğu gibi kopyala
+            foreach (var ek in new[] { "", "-wal", "-shm" }) if (File.Exists(yedek + ek)) File.Delete(yedek + ek);
+            File.Copy(dbYolu, yedek, false);
+            foreach (var ek in new[] { "-wal", "-shm" }) if (File.Exists(dbYolu + ek)) File.Copy(dbYolu + ek, yedek + ek, true);
+        }
+        foreach (var f in Yedekler(dbYolu).Skip(Math.Max(1, sakla)))
+            foreach (var ek in new[] { "", "-wal", "-shm", "-journal" })
+                try { if (File.Exists(f + ek)) File.Delete(f + ek); } catch (IOException) { }
+        return yedek;
+    }
+
+    /// <summary>Bu veritabanının yedekleri, en yeni önce (eski sürümlerin ".yedek_" adlıları dahil).</summary>
+    internal static List<string> Yedekler(string dbYolu)
+    {
+        var klasor = Path.GetDirectoryName(Path.GetFullPath(dbYolu));
+        var ad = Path.GetFileName(dbYolu);
+        return Directory.GetFiles(klasor, ad + ".yedek*")
+            .Where(f => Regex.IsMatch(Path.GetFileName(f), "^" + Regex.Escape(ad) + @"\.yedek[-_]\d{8}[-_]\d{6}$"))
+            // Sıra addaki zaman damgasından (File.Copy dosya tarihini koruyabilir)
+            .OrderByDescending(f => Path.GetFileName(f)[(ad.Length + 7)..].Replace('_', '-'), StringComparer.Ordinal).ToList();
+    }
+
+    static void GeriYukle(string yedek, string dbYolu)
+    {
+        SqliteConnection.ClearAllPools();
+        foreach (var ek in new[] { "-wal", "-shm", "-journal" }) if (File.Exists(dbYolu + ek)) File.Delete(dbYolu + ek);
+        File.Copy(yedek, dbYolu, true);
+        foreach (var ek in new[] { "-wal", "-shm" }) if (File.Exists(yedek + ek)) File.Copy(yedek + ek, dbYolu + ek, true);
+    }
+
     public static Db DbKopyala(string kaynak, string hedef)
     {
+        if (string.Equals(Path.GetFullPath(kaynak), Path.GetFullPath(hedef), StringComparison.OrdinalIgnoreCase))
+            throw new HataMesaji("Şablon Pro veritabanı ile çıktı aynı dosya olamaz; başka bir çıktı klasörü seç.");
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(hedef)));
-        foreach (var ek in new[] { "-wal", "-shm" }) if (File.Exists(hedef + ek)) File.Delete(hedef + ek);
-        File.Copy(kaynak, hedef, true);
-        foreach (var ek in new[] { "-wal", "-shm" }) if (File.Exists(kaynak + ek)) File.Copy(kaynak + ek, hedef + ek, true);
-        var c = new Db(hedef);
-        c.Calistir("PRAGMA wal_checkpoint(TRUNCATE)");
-        c.Calistir("PRAGMA journal_mode=DELETE");
-        if (c.Tek("PRAGMA integrity_check") as string != "ok")
+        foreach (var ek in new[] { "", "-wal", "-shm", "-journal" }) if (File.Exists(hedef + ek)) File.Delete(hedef + ek);
+        try { AnlikKopya(kaynak, hedef); }
+        catch (Exception e) when (KilitliMi(e)) { throw new HataMesaji(KilitMesaji); }
+        catch (SqliteException)
         {
-            c.Dispose();
-            throw new HataMesaji("Pro veritabanı bozuk görünüyor (integrity_check).");
+            // Yedekleme API'si açamazsa eski yol: dosyaları kopyala
+            foreach (var ek in new[] { "", "-wal", "-shm" }) if (File.Exists(hedef + ek)) File.Delete(hedef + ek);
+            File.Copy(kaynak, hedef, true);
+            foreach (var ek in new[] { "-wal", "-shm" }) if (File.Exists(kaynak + ek)) File.Copy(kaynak + ek, hedef + ek, true);
         }
+        var c = new Db(hedef);
+        try
+        {
+            c.IlkJournal = Convert.ToString(c.Tek("PRAGMA journal_mode"), Py.CI)?.ToLowerInvariant() ?? "";
+            // Yazarken kopyada geçici olarak DELETE; şablon wal ise DbOlustur sonunda geri verir
+            c.Calistir("PRAGMA wal_checkpoint(TRUNCATE)");
+            c.Calistir("PRAGMA journal_mode=DELETE");
+            var ic = Butunluk(c);
+            if (ic != "ok") throw new HataMesaji($"Pro veritabanı bozuk görünüyor (integrity_check: {(ic.Length > 200 ? ic[..200] : ic)}).");
+        }
+        catch { c.Dispose(); throw; }
         return c;
     }
 
@@ -247,6 +347,8 @@ public static class Pro
         kullanici = Py.Strip(kullanici ?? "");
         if (kullanici.Length == 0) throw new HataMesaji("Kurulacak bilgisayarın Windows kullanıcı adı boş olamaz (resim yolları için).");
         var hedefDb = Path.Combine(ciktiKlasor, "siparismatik.db");
+        if (string.Equals(Path.GetFullPath(sablonDb), Path.GetFullPath(hedefDb), StringComparison.OrdinalIgnoreCase))
+            throw new HataMesaji("Şablon Pro veritabanı ile çıktı aynı dosya olamaz; başka bir çıktı klasörü seç.");
         var rKlasor = Path.Combine(ciktiKlasor, "product-images");
         if (Directory.Exists(rKlasor)) Directory.Delete(rKlasor, true);
         Directory.CreateDirectory(rKlasor);
@@ -258,6 +360,7 @@ public static class Pro
             var t = Tablolar(c);
             foreach (var gerekli in new[] { "categories", "products", "detaylar", "urun_detaylar", "settings" })
                 if (!t.Contains(gerekli)) throw new HataMesaji($"Seçilen dosya SiparişMatik Pro veritabanı değil ({gerekli} tablosu yok).");
+            int fkOnce = FkIhlal(c);
             c.Basla();
             if (demoTemizle) DemoTemizle(c, log);
             MenuyuBosalt(c, log);
@@ -325,9 +428,21 @@ public static class Pro
                     c.Calistir("UPDATE payment_methods SET active=1 WHERE name LIKE 'Yemek Kart%'");
             }
             c.Onayla();
-            if (c.Tek("PRAGMA integrity_check") as string != "ok")
-                throw new HataMesaji("Yazılan veritabanı integrity_check'ten geçmedi.");
+            var ic = Butunluk(c);
+            int fkSon = FkIhlal(c);
+            if (ic != "ok" || fkSon > fkOnce)
+            {
+                c.Dispose();
+                SqliteConnection.ClearAllPools();
+                foreach (var ek in new[] { "", "-wal", "-shm", "-journal" }) try { File.Delete(hedefDb + ek); } catch (IOException) { }
+                throw new HataMesaji(ic != "ok"
+                    ? $"Yazılan veritabanı integrity_check'ten geçmedi ({(ic.Length > 200 ? ic[..200] : ic)}); bozuk dosya silindi."
+                    : $"Yazılan veritabanında yabancı anahtar hatası çıktı ({fkSon - fkOnce} yeni); bozuk dosya silindi.");
+            }
+            // Şablon WAL kipindeyse çıktı da öyle kalsın (kapanışta -wal içeriği ana dosyaya yazılır)
+            if (c.IlkJournal == "wal") c.Calistir("PRAGMA journal_mode=WAL");
         }
+        SqliteConnection.ClearAllPools();
         foreach (var ek in new[] { "-wal", "-shm" }) if (File.Exists(hedefDb + ek)) File.Delete(hedefDb + ek);
         log($"Pro veritabanı yazıldı: {hedefDb}  ({nKat} kategori, {nUrun} ürün, {nVar} porsiyon, {nDetay} opsiyon / {nBag} bağ, " +
             $"{fiyatli} ürün menü fiyatıyla, {nUrun - fiyatli} ürün {Metin.Sayi(fiyat)} TL)");
@@ -339,22 +454,41 @@ public static class Pro
         return new Sonuc(nKat, nUrun, eksik, hedefDb, rKlasor);
     }
 
-    /// <summary>Kurulu bir Pro veritabanında yerinde demo temizliği (önce yedek alır).</summary>
+    /// <summary>Kurulu bir Pro veritabanında yerinde demo temizliği. Yazma kilidi alınır, zaman damgalı yedek
+    /// alınır, tek işlemde silinir; öncesinde ve sonrasında integrity_check + foreign_key_check, sonrası bozuksa yedek geri yüklenir.
+    /// journal_mode'a dokunulmaz.</summary>
     public static string DemoTemizleDosya(string dbYolu, Action<string> log)
     {
-        if (File.Exists(dbYolu + "-wal") && new FileInfo(dbYolu + "-wal").Length > 0)
-            log("Uyarı: yanında dolu -wal dosyası var; Pro açık olabilir. Önce Pro'yu kapat.");
-        var yedek = dbYolu + DateTime.Now.ToString("'.yedek_'yyyyMMdd'_'HHmmss", Py.CI);
-        File.Copy(dbYolu, yedek, true);
-        if (File.Exists(dbYolu + "-wal")) File.Copy(dbYolu + "-wal", yedek + "-wal", true);
-        using (var c = new Db(dbYolu))
+        if (string.IsNullOrWhiteSpace(dbYolu) || !File.Exists(dbYolu)) throw new HataMesaji("Pro veritabanı bulunamadı: " + dbYolu);
+        string yedek = null;
+        try
         {
-            c.Calistir("PRAGMA busy_timeout=3000");
-            c.Basla();
-            DemoTemizle(c, log);
-            c.Onayla();
+            int fkOnce;
+            using (var c = new Db(dbYolu))
+            {
+                c.Calistir("PRAGMA busy_timeout=3000");
+                var ic = Butunluk(c);
+                if (ic != "ok")
+                    throw new HataMesaji($"Pro veritabanı zaten bozuk görünüyor (integrity_check: {(ic.Length > 200 ? ic[..200] : ic)}); dokunulmadı.");
+                fkOnce = FkIhlal(c);
+                c.Basla();                  // Pro açıksa / yazıyorsa burada kilit hatası → dokunmadan çık
+                yedek = YedekAl(dbYolu);    // kilit bizdeyken tutarlı yedek
+                DemoTemizle(c, log);
+                c.Onayla();
+            }
+            log($"Yedek: {yedek}");
+            string sonIc; int fkSon;
+            using (var c = new Db(dbYolu)) { sonIc = Butunluk(c); fkSon = FkIhlal(c); }
+            if (sonIc != "ok" || fkSon > fkOnce)
+            {
+                GeriYukle(yedek, dbYolu);
+                throw new HataMesaji("Demo temizliğinden sonra veritabanı kontrolden geçmedi " +
+                                     (sonIc != "ok" ? $"(integrity_check: {(sonIc.Length > 200 ? sonIc[..200] : sonIc)})" : $"({fkSon - fkOnce} yeni yabancı anahtar hatası)") +
+                                     "; yedek geri yüklendi.");
+            }
         }
-        log($"Yedek: {yedek}");
+        catch (Exception e) when (KilitliMi(e)) { throw new HataMesaji(KilitMesaji); }
+        finally { SqliteConnection.ClearAllPools(); }
         return yedek;
     }
 }
