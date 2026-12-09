@@ -31,6 +31,10 @@
       <li><button class="adim" data-adim="resim"><span class="no">3</span><span class="adim-ad">Resimler</span><span class="adim-bilgi" id="b-resim">indirilmedi</span></button></li>
       <li><button class="adim" data-adim="cikti"><span class="no">4</span><span class="adim-ad">POS çıktısı</span><span class="adim-bilgi" id="b-cikti">hazırlanmadı</span></button></li>
     </ol>
+    <ol class="adimlar araclar" aria-label="Araçlar">
+      <li><button class="adim" data-adim="muzik"><span class="no">♪</span><span class="adim-ad">Müzik İndirici</span><span class="adim-bilgi" id="b-muzik">YouTube'dan MP3</span></button></li>
+      <li><button class="adim" data-adim="temizlik"><span class="no">⌫</span><span class="adim-ad">Temizlik</span><span class="adim-bilgi" id="b-temizlik">önceki firmadan kalanlar</span></button></li>
+    </ol>
     <div class="fis-toplam" aria-live="polite">
       <div><span>Kategori</span><b id="t-kat">0</b></div>
       <div><span>Ürün</span><b id="t-urun">0</b></div>
@@ -193,6 +197,75 @@
           </div>
         </div>
       </section>
+
+      <!-- Müzik İndirici -->
+      <section class="panel" data-panel="muzik" hidden>
+        <div class="baslik-sira">
+          <h1>Müzik İndirici</h1>
+          <div class="sira">
+            <button class="hafif" id="btn-muzik-klasor">Müzik klasörünü aç</button>
+            <button class="hafif" id="btn-muzik-durdur" hidden>Durdur</button>
+            <button class="birincil" id="btn-muzik-baslat">İndirmeyi başlat</button>
+          </div>
+        </div>
+        <p class="aciklama">YouTube'dan orijinal şarkıları MP3 olarak indirir; canlı, remix, cover, saatlik ve albüm videoları atlanır. İlk kullanımda ücretsiz yt-dlp ve ffmpeg bir kez indirilir.</p>
+        <div class="anahtar" role="radiogroup" aria-label="Mod">
+          <button role="radio" data-muzik-mod="parca">Tek parça</button>
+          <button role="radio" data-muzik-mod="sanatci">Sanatçının en iyileri</button>
+          <button role="radio" data-muzik-mod="youtube">YouTube listesi</button>
+          <button role="radio" data-muzik-mod="spotify">Spotify listesi</button>
+          <button role="radio" data-muzik-mod="top">YouTube Top 50</button>
+        </div>
+        <div class="kart muzik-kart">
+          <label class="alan"><span id="muzik-sorgu-baslik">Şarkı</span>
+            <textarea id="muzik-sorgu" rows="2" spellcheck="false"></textarea>
+          </label>
+          <div class="secenekler">
+            <label>Ses kalitesi <select id="muzikKalite"><option value="320">320 kbps</option><option value="192">192 kbps</option><option value="128">128 kbps</option></select></label>
+            <label data-muzik-alan="sanatci">Sanatçı başına <input type="number" id="muzikAdet" min="10" max="200" step="10"> şarkı</label>
+            <label data-muzik-alan="top">Ülke <select id="muzikUlke"><option value="TR">Türkiye</option><option value="Global">Global</option><option value="US">ABD</option><option value="DE">Almanya</option><option value="UK">İngiltere</option><option value="FR">Fransa</option></select></label>
+            <label class="kutu"><input type="checkbox" id="muzikSanatciKlasoru"> Her sanatçıya ayrı klasör</label>
+          </div>
+          <label class="alan">İndirme klasörü
+            <span class="dosya-sec"><input id="muzikKlasor"><button class="hafif" id="btn-muzik-klasor-sec">Seç</button></span>
+          </label>
+          <div class="sira">
+            <button id="btn-muzik-ekle">Sıraya ekle</button>
+            <button class="hafif" id="btn-muzik-sira-temizle">Sırayı temizle</button>
+            <span class="ipucu" id="muzik-not"></span>
+          </div>
+        </div>
+        <div class="ilerleme" id="muzik-ilerleme" hidden><div class="cubuk"><i id="muzik-cubuk"></i></div><span id="muzik-ilerleme-yazi"></span></div>
+        <div class="muzik-sira-kutu">
+          <div class="muzik-sira-bas"><h2>İndirme sırası</h2><span class="ipucu" id="muzik-sira-ozet">boş</span></div>
+          <ol class="muzik-sira" id="muzik-sira"></ol>
+        </div>
+      </section>
+
+      <!-- Temizlik -->
+      <section class="panel" data-panel="temizlik" hidden>
+        <div class="baslik-sira">
+          <h1>Temizlik</h1>
+          <div class="sira">
+            <button class="hafif" id="btn-temizlik-tara">Yeniden tara</button>
+            <button id="btn-yeni-firma" title="Yüklenen liste, ürünler, firma adı ve seçili dosyalar sıfırlanır">Yeni firma</button>
+            <button class="birincil" id="btn-temizle" disabled>Seçilenleri temizle</button>
+          </div>
+        </div>
+        <p class="aciklama">Önceki firmadan kalan SQL / Pro çıktıları, Excel ve liste dosyaları ile geçici menü klasörleri. Ortak resim kütüphanesi, POS programının canlı veritabanı (-wal / -shm dosyaları dahil) ve yedekleri hiçbir zaman listelenmez. Windows'ta silinenler Geri Dönüşüm Kutusu'na gider.</p>
+        <div class="kart">
+          <div class="sira">
+            <label class="kutu"><input type="checkbox" id="temizlik-hepsi"> Tümünü seç</label>
+            <span class="ipucu" id="temizlik-ozet"></span>
+          </div>
+          <div class="temizlik-kutu">
+            <table class="temizlik-tablo">
+              <thead><tr><th></th><th>Öğe</th><th>Tür</th><th>Firma</th><th class="sag">Boyut</th><th>Tarih</th></tr></thead>
+              <tbody id="temizlik-liste"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </main>
 
     <!-- Kayıt -->
@@ -268,6 +341,13 @@
         <button type="button" class="hafif" id="btn-guncelleme">Güncellemeyi denetle</button>
         <span class="ipucu" id="ayar-surum"></span>
       </div>
+      <div class="sira">
+        <span class="ipucu">Şifreli günlükler</span>
+        <select id="log-gun" class="log-gun"></select>
+        <button type="button" class="hafif" id="btn-log-coz">Logları aç/çöz</button>
+        <button type="button" class="hafif" id="btn-log-kaydet">.txt olarak kaydet</button>
+      </div>
+      <p class="ipucu" id="log-klasor"></p>
     </fieldset>
     <div class="sira sag">
       <button value="iptal" class="hafif">Vazgeç</button>

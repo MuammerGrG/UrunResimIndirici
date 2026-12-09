@@ -33,6 +33,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "gunluk.js",
       "src/**/*",
       "!src/_test.html",
       "package.json",

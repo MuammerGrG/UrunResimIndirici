@@ -62,6 +62,7 @@ public static class Komutlar
     static Yapay.Saglayici Saglayici(JsonObject a)
     {
         var s = a["saglayici"] as JsonObject ?? new JsonObject();
+        foreach (var k in new[] { "geminiAnahtar", "mistralAnahtar", "groqAnahtar" }) Gunluk.GizliEkle(S(s, k));
         return new Yapay.Saglayici(S(s, "ad", "gemini"), S(s, "geminiAnahtar"), S(s, "model"), S(s, "mistralAnahtar"), S(s, "groqAnahtar"));
     }
 
@@ -413,7 +414,7 @@ public static class Komutlar
                 var sonuc = await Arama.ResimAra(S(a, "sorgu"), 1, c.Log, null, c.T);
                 return new JsonArray(sonuc.Take(15).Select(r => (JsonNode)new JsonObject
                 {
-                    ["puan"] = Arama.SonucPuani(r, ad), ["yemek"] = Arama.YemekPuani(r),
+                    ["puan"] = Arama.SonucPuani(r, ad), ["yemek"] = Arama.YemekPuani(r), ["alaka"] = Arama.AlakaPuani(r, ad),
                     ["baslik"] = r.GetValueOrDefault("title"), ["sayfa"] = r.GetValueOrDefault("url"), ["resim"] = r.GetValueOrDefault("image"),
                 }).ToArray());
             }
@@ -425,6 +426,68 @@ public static class Komutlar
             {
                 var k = Metin.ListeyiAyristir(S(a, "metin"));
                 return new JsonObject { ["metin"] = Metin.KategorileriYaz(k) };
+            }
+
+            // ---------------------------------------------------------- müzik indirici
+            case "muzik_ara":
+                return await Muzik.Ara(a, c);
+
+            case "muzik_indir":
+                // Arka plan işi: her komut ayrı görevde çalıştığından diğer komutları bekletmez
+                return await Muzik.IndirHepsi(a, c);
+
+            case "muzik_iptal":
+                return new JsonObject { ["durdurulan"] = Muzik.IptalEt() };
+
+            // ---------------------------------------------------------- önceki firmadan kalanlar
+            case "temizlik_tara":
+            {
+                var liste = Temizlik.Tara(S(a, "firmalar"), S(a, "cikti"), S(a, "gecici"));
+                return new JsonObject
+                {
+                    ["ogeler"] = new JsonArray(liste.Select(o => (JsonNode)new JsonObject
+                    {
+                        ["path"] = o.Yol, ["tur"] = o.Tur, ["boyut"] = o.Boyut, ["tarih"] = o.Tarih.ToString("yyyy-MM-dd HH:mm", Py.CI), ["firma"] = o.Firma,
+                    }).ToArray()),
+                    ["toplam"] = liste.Sum(o => o.Boyut),
+                };
+            }
+
+            case "temizlik_yap":
+            {
+                var r = Temizlik.Yap(L(a, "yollar"), S(a, "firmalar"), S(a, "cikti"), S(a, "gecici"), c.Log);
+                c.Log($"Temizlik: {r.Silinen.Count} öğe {(r.CopKutusu ? "Geri Dönüşüm Kutusu'na gönderildi" : "silindi")}" +
+                      (r.Hatali.Count > 0 ? $", {r.Hatali.Count} öğe silinemedi." : "."));
+                return new JsonObject
+                {
+                    ["silinen"] = new JsonArray(r.Silinen.Select(x => (JsonNode)x).ToArray()),
+                    ["hatali"] = new JsonArray(r.Hatali.Select(x => (JsonNode)x).ToArray()),
+                    ["bosalan"] = r.Bosalan, ["copKutusu"] = r.CopKutusu,
+                };
+            }
+
+            // ---------------------------------------------------------- şifreli günlükler
+            case "log_gunler":
+                return new JsonObject
+                {
+                    ["klasor"] = Gunluk.Klasor,
+                    ["gunler"] = new JsonArray(Gunluk.Gunler().Select(x => (JsonNode)x).ToArray()),
+                };
+
+            case "log_coz":
+            {
+                var dosya = S(a, "dosya");
+                if (dosya.Length == 0)
+                {
+                    var gun = S(a, "gun");
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(gun, @"^\d{4}-\d{2}-\d{2}$")) throw new HataMesaji("Gün seçilmedi.");
+                    dosya = Path.Combine(Gunluk.Klasor, gun + Gunluk.Uzanti);
+                }
+                if (!File.Exists(dosya)) throw new HataMesaji("Günlük dosyası bulunamadı: " + dosya);
+                var metin = Gunluk.DosyaCoz(dosya);
+                var hedef = S(a, "hedef");
+                if (hedef.Length > 0) await File.WriteAllTextAsync(hedef, metin, new System.Text.UTF8Encoding(true), c.T);
+                return new JsonObject { ["metin"] = metin, ["hedef"] = hedef.Length > 0 ? hedef : null, ["dosya"] = dosya };
             }
 
             default:

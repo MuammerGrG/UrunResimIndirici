@@ -1,12 +1,12 @@
 # v4: C# motor + Electron arayüz.
-#  - v4 dalı: derle + test, kurulum dosyası "artifact" olarak saklanır (yayın yok)
+#  - v4 / v4.2 dalları: derle + test, kurulum dosyası "artifact" olarak saklanır (yayın yok)
 #  - main dalı: arayuz/package.json'daki sürüm yeni ise GitHub Releases'e yayınlar.
 #    Program açılışta oradan kendini günceller (latest.yml).
 name: Derle, test et, yayinla
 
 on:
   push:
-    branches: [main, v4]
+    branches: [main, v4, v4.2]
   workflow_dispatch:
 
 permissions:

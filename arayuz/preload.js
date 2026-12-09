@@ -29,11 +29,13 @@ contextBridge.exposeInMainWorld('api', {
     klasorMu: (y) => ipcRenderer.invoke('dosya:klasorMu', y),
     goster: (y) => ipcRenderer.invoke('dosya:goster', y),
     logAc: () => ipcRenderer.invoke('dosya:logAc'),
+    uygulamaylaAc: (y) => ipcRenderer.invoke('dosya:uygulamaylaAc', y),
     yolu: (f) => webUtils.getPathForFile(f),
   },
   yol: {
     birlestir: (...p) => ipcRenderer.invoke('yol:birlestir', ...p),
     ad: (y) => ipcRenderer.invoke('yol:ad', y),
+    gecici: (ad) => ipcRenderer.invoke('yol:gecici', ad),
   },
   disari: (url) => ipcRenderer.invoke('disari', url),
   surum: () => ipcRenderer.invoke('surum'),

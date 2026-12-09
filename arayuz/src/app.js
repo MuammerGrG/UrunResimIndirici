@@ -144,6 +144,8 @@ function adimaGit(a) {
   for (const p of $$('.panel')) p.hidden = p.dataset.panel !== a;
   if (a === 'resim') galeriYukle();
   if (a === 'cikti') modGoster();
+  if (a === 'temizlik') temizlikTara();
+  if (a === 'muzik') muzikFormu();
   $('.sahne').scrollTop = 0;
   oturumKaydetG();
 }
@@ -626,6 +628,7 @@ function ayarlariFormaYaz() {
 }
 function ayarlariAc(uyari) {
   ayarlariFormaYaz();
+  logGunleriniDoldur();
   $('#ayar-uyari').hidden = !uyari;
   $('#ayar-uyari').textContent = uyari || '';
   $('#ayarlar').showModal();
@@ -707,23 +710,267 @@ $('#btn-guncelleme').onclick = async () => {
   else if (r.durum === 'hata') $('#ayar-surum').textContent = 'Denetlenemedi: ' + r.mesaj;
 };
 
+// ------------------------------------------------------------------ müzik indirici
+const M = { mod: 'parca', sira: [], calisiyor: false, gonderilen: [] };
+const muzikModYazi = {
+  parca: ['Şarkı adı ya da YouTube bağlantısı', 'Örn: Tarkan Kuzu Kuzu   (virgülle birden fazla yazılabilir)'],
+  sanatci: ['Sanatçı', 'Örn: Tarkan   (virgülle birden fazla sanatçı)'],
+  youtube: ['YouTube liste bağlantısı', 'https://www.youtube.com/playlist?list=…'],
+  spotify: ['Spotify bağlantısı ya da şarkı listesi', 'https://open.spotify.com/playlist/…   ya da Spotify\'den kopyalanan şarkı adları (her satıra bir şarkı)'],
+  top: ['', ''],
+};
+const muzikEtiket = { parca: 'parça', sanatci: 'sanatçı', youtube: 'YouTube', spotify: 'Spotify', top: 'Top 50' };
+const muzikDurumYazi = { bekliyor: 'sırada', araniyor: 'aranıyor…', iniyor: 'iniyor', donusturuluyor: 'MP3 yapılıyor…', bitti: 'indi', atlandi: 'zaten var', hata: 'hata', iptal: 'durduruldu' };
+
+function muzikFormu() {
+  const a = D.ayar;
+  $('#muzikKalite').value = String(a.muzikKalite || '320');
+  $('#muzikAdet').value = a.muzikAdet || 100;
+  $('#muzikUlke').value = a.muzikUlke || 'TR';
+  $('#muzikSanatciKlasoru').checked = a.muzikSanatciKlasoru !== false;
+  $('#muzikKlasor').value = a.muzikKlasor || '';
+  muzikModGoster();
+}
+function muzikModGoster() {
+  for (const b of $$('[data-muzik-mod]')) b.setAttribute('aria-checked', String(b.dataset.muzikMod === M.mod));
+  for (const e of $$('[data-muzik-alan]')) e.hidden = e.dataset.muzikAlan !== M.mod;
+  const [baslik, ipucu] = muzikModYazi[M.mod];
+  $('#muzik-sorgu').closest('label').hidden = M.mod === 'top';
+  $('#muzik-sorgu-baslik').textContent = baslik;
+  $('#muzik-sorgu').placeholder = ipucu;
+  $('#muzik-sorgu').rows = M.mod === 'spotify' ? 5 : 2;
+  $('#muzik-not').textContent = M.mod === 'top' ? 'Seçili ülkenin bu haftaki en popüler 50 şarkısı sıraya eklenir.' : '';
+}
+for (const b of $$('[data-muzik-mod]')) b.onclick = () => { M.mod = b.dataset.muzikMod; muzikModGoster(); };
+$('#muzikKalite').addEventListener('change', () => ayarKaydet({ muzikKalite: $('#muzikKalite').value }));
+$('#muzikAdet').addEventListener('change', () => {
+  const n = Math.max(10, Math.min(200, Math.round((+$('#muzikAdet').value || 100) / 10) * 10));
+  $('#muzikAdet').value = n;
+  ayarKaydet({ muzikAdet: n });
+});
+$('#muzikUlke').addEventListener('change', () => ayarKaydet({ muzikUlke: $('#muzikUlke').value }));
+$('#muzikSanatciKlasoru').addEventListener('change', () => ayarKaydet({ muzikSanatciKlasoru: $('#muzikSanatciKlasoru').checked }));
+$('#muzikKlasor').addEventListener('change', () => ayarKaydet({ muzikKlasor: $('#muzikKlasor').value.trim() }));
+$('#btn-muzik-klasor-sec').onclick = async () => {
+  const [y] = await api.dosya.ac({ baslik: 'Müziklerin indirileceği klasör', ozellik: ['openDirectory', 'createDirectory'] });
+  if (y) { $('#muzikKlasor').value = y; ayarKaydet({ muzikKlasor: y }); }
+};
+$('#btn-muzik-klasor').onclick = () => api.dosya.goster($('#muzikKlasor').value.trim() || D.ayar.muzikKlasor);
+
+function muzikSiraCiz() {
+  const ol = $('#muzik-sira');
+  if (!M.sira.length) {
+    ol.innerHTML = '<li class="bos">Sıra boş. Yukarıdan mod seçip "Sıraya ekle"ye bas.</li>';
+  } else {
+    ol.innerHTML = M.sira.map((p, i) => `<li data-i="${i}" data-durum="${p.durum}">
+      <span class="no">${i + 1}</span>
+      <span class="ad" title="${kacis(p.mesaj || p.baslik || p.sorgu || p.url)}">${kacis(p.goster || (p.sanatci && p.baslik ? p.sanatci + ' - ' + p.baslik : p.baslik || p.sorgu || p.url))}<small>${kacis(muzikEtiket[p.mod] || '')}</small></span>
+      <span class="durum">${kacis(muzikDurumYazi[p.durum] || p.durum)}${p.durum === 'iniyor' && p.yuzde != null ? ' %' + Math.round(p.yuzde) : ''}${p.durum === 'hata' && p.mesaj ? ': ' + kacis(p.mesaj.slice(0, 60)) : ''}</span>
+      <span class="cubuk"><i style="width:${p.yuzde || 0}%"></i></span>
+      <button title="Sıradan çıkar" aria-label="Sıradan çıkar" data-cikar="${i}" ${M.calisiyor ? 'disabled' : ''}>×</button></li>`).join('');
+  }
+  const bitti = M.sira.filter((p) => ['bitti', 'atlandi'].includes(p.durum)).length;
+  $('#muzik-sira-ozet').textContent = M.sira.length ? `${M.sira.length} parça, ${bitti} tamam` : 'boş';
+  $('#b-muzik').textContent = M.calisiyor ? `iniyor ${bitti}/${M.sira.length}` : M.sira.length ? `${M.sira.length} parça sırada` : "YouTube'dan MP3";
+  $('#btn-muzik-baslat').disabled = M.calisiyor || !M.sira.some((p) => !['bitti', 'atlandi'].includes(p.durum));
+  $('#btn-muzik-durdur').hidden = !M.calisiyor;
+  $('#btn-muzik-sira-temizle').disabled = M.calisiyor;
+}
+$('#muzik-sira').addEventListener('click', (e) => {
+  const i = e.target.closest('[data-cikar]')?.dataset.cikar;
+  if (i == null || M.calisiyor) return;
+  M.sira.splice(+i, 1);
+  muzikSiraCiz();
+});
+// Tek satırın güncellenmesi (yüzlerce parçada tüm listeyi yeniden çizmemek için)
+function muzikSatirGuncelle(i) {
+  const li = $(`#muzik-sira li[data-i="${i}"]`);
+  const p = M.sira[i];
+  if (!li || !p) return muzikSiraCiz();
+  li.dataset.durum = p.durum;
+  if (p.goster) $('.ad', li).firstChild.textContent = p.goster;
+  $('.durum', li).textContent = (muzikDurumYazi[p.durum] || p.durum) + (p.durum === 'iniyor' && p.yuzde != null ? ' %' + Math.round(p.yuzde) : '') + (p.durum === 'hata' && p.mesaj ? ': ' + p.mesaj.slice(0, 60) : '');
+  $('.cubuk i', li).style.width = (p.yuzde || 0) + '%';
+}
+
+$('#btn-muzik-ekle').onclick = async () => {
+  const sorgu = $('#muzik-sorgu').value.trim();
+  if (!sorgu && M.mod !== 'top') { $('#muzik-sorgu').focus(); return; }
+  try {
+    const r = await motor('muzik_ara', { mod: M.mod, sorgu, adet: +$('#muzikAdet').value || 100, ulke: $('#muzikUlke').value },
+      { ad: M.mod === 'parca' ? '' : 'Müzik aranıyor' });
+    const yeni = r.parcalar.map((p) => ({ ...p, durum: 'bekliyor', yuzde: 0 }));
+    M.sira.push(...yeni);
+    $('#muzik-sorgu').value = '';
+    if (M.mod !== 'parca') log(`${yeni.length} parça sıraya eklendi${r.baslik ? ` (${r.baslik})` : ''}.`);
+    muzikSiraCiz();
+  } catch { /* log'a yazıldı */ }
+};
+$('#muzik-sorgu').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && M.mod !== 'spotify') { e.preventDefault(); $('#btn-muzik-ekle').click(); }
+});
+$('#btn-muzik-sira-temizle').onclick = () => { if (!M.calisiyor) { M.sira = []; muzikSiraCiz(); } };
+
+$('#btn-muzik-baslat').onclick = async () => {
+  if (M.calisiyor) return;
+  if ($('#muzik-sorgu').value.trim() && M.mod !== 'top') await $('#btn-muzik-ekle').onclick();
+  M.gonderilen = M.sira.map((p, i) => i).filter((i) => !['bitti', 'atlandi'].includes(M.sira[i].durum));
+  if (!M.gonderilen.length) { log('Önce sıraya en az bir şey ekle.'); return; }
+  for (const i of M.gonderilen) Object.assign(M.sira[i], { durum: 'bekliyor', yuzde: 0, mesaj: '' });
+  M.calisiyor = true;
+  $('#muzik-ilerleme').hidden = false;
+  $('#muzik-cubuk').style.width = '0%';
+  $('#muzik-ilerleme-yazi').textContent = 'başlıyor';
+  muzikSiraCiz();
+  try {
+    // Arka plan işi: genel "meşgul" göstergesini kullanmaz, resim / SQL işleri bu sırada yapılabilir
+    const r = await motor('muzik_indir', {
+      parcalar: M.gonderilen.map((i) => { const { sorgu, url, baslik, sanatci, klasor, mod } = M.sira[i]; return { sorgu, url, baslik, sanatci, klasor, mod }; }),
+      kalite: $('#muzikKalite').value, kok: $('#muzikKlasor').value.trim() || D.ayar.muzikKlasor, sanatciKlasoru: $('#muzikSanatciKlasoru').checked,
+    });
+    $('#muzik-ilerleme-yazi').textContent = r.iptal ? 'durduruldu' : `bitti: ${r.indi} indi, ${r.atlandi} zaten vardı${r.hatali ? `, ${r.hatali} hata` : ''}`;
+    if (!r.iptal) $('#muzik-cubuk').style.width = '100%';
+  } catch (e) {
+    $('#muzik-ilerleme-yazi').textContent = 'durdu: ' + (e.message || '');
+  } finally {
+    for (const i of M.gonderilen) if (['bekliyor', 'araniyor', 'iniyor', 'donusturuluyor'].includes(M.sira[i]?.durum)) M.sira[i].durum = 'iptal';
+    M.calisiyor = false;
+    muzikSiraCiz();
+  }
+};
+$('#btn-muzik-durdur').onclick = () => motor('muzik_iptal', {}, { sessiz: true }).catch(() => {});
+
+api.motor.olay((o) => {
+  if (o.olay !== 'muzik') return;
+  if (o.tur === 'arac') {
+    $('#muzik-ilerleme').hidden = false;
+    $('#muzik-ilerleme-yazi').textContent = o.mesaj || '';
+    if (o.yuzde != null) $('#muzik-cubuk').style.width = o.yuzde + '%';
+    return;
+  }
+  const i = M.gonderilen[o.sira];
+  const p = M.sira[i];
+  if (!p) return;
+  p.durum = o.durum;
+  if (o.yuzde != null) p.yuzde = o.yuzde;
+  if (o.mesaj) p.mesaj = o.mesaj;
+  if (o.baslik) p.goster = o.baslik;
+  muzikSatirGuncelle(i);
+  const tamam = M.gonderilen.filter((j) => ['bitti', 'atlandi', 'hata'].includes(M.sira[j]?.durum)).length;
+  $('#muzik-cubuk').style.width = `${Math.round(((tamam + (['iniyor', 'donusturuluyor'].includes(o.durum) ? (o.yuzde || 0) / 100 : 0)) / M.gonderilen.length) * 100)}%`;
+  $('#muzik-ilerleme-yazi').textContent = `${tamam} / ${M.gonderilen.length}`;
+  $('#b-muzik').textContent = `iniyor ${tamam}/${M.gonderilen.length}`;
+});
+
+// ------------------------------------------------------------------ temizlik
+const T = { ogeler: [] };
+const temizlikTur = { sql: 'SQL çıktısı', pro_db: 'Pro veritabanı kopyası', pro_resimler: 'Pro resim klasörü', excel: 'Excel', liste: 'Liste (.txt)', zip: 'Zip', dosya: 'Dosya', gecici_pdf: 'Geçici PDF sayfaları', gecici_zip: 'Açılmış zip (geçici)' };
+const boyutYazi = (b) => b >= 1 << 30 ? (b / (1 << 30)).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' GB'
+  : b >= 1 << 20 ? (b / (1 << 20)).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' MB'
+  : b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B';
+
+async function temizlikTara() {
+  try {
+    const r = await motor('temizlik_tara', { firmalar: D.ayar.firmalar, cikti: D.ayar.cikti }, { sessiz: true });
+    T.ogeler = r.ogeler.map((o) => ({ ...o, secili: false }));
+  } catch (e) { T.ogeler = []; log('Temizlik taranamadı: ' + e.message); }
+  temizlikCiz();
+}
+function temizlikCiz() {
+  const tb = $('#temizlik-liste');
+  tb.innerHTML = T.ogeler.length ? T.ogeler.map((o, i) => `<tr>
+      <td><input type="checkbox" data-t="${i}" ${o.secili ? 'checked' : ''} aria-label="Seç"></td>
+      <td class="yol" title="${kacis(o.path)}">${kacis(o.path.split(/[\\/]/).pop())}</td>
+      <td>${kacis(temizlikTur[o.tur] || o.tur)}</td><td>${kacis(o.firma || '—')}</td>
+      <td class="sag">${boyutYazi(o.boyut)}</td><td>${kacis(o.tarih)}</td></tr>`).join('')
+    : '<tr><td colspan="6" class="bos">Temizlenecek bir şey yok.</td></tr>';
+  temizlikOzet();
+}
+function temizlikOzet() {
+  const s = T.ogeler.filter((o) => o.secili);
+  const toplam = T.ogeler.reduce((t, o) => t + o.boyut, 0);
+  $('#temizlik-ozet').textContent = T.ogeler.length
+    ? `${T.ogeler.length} öğe, ${boyutYazi(toplam)}` + (s.length ? ` · seçili ${s.length} öğe, ${boyutYazi(s.reduce((t, o) => t + o.boyut, 0))}` : '') : '';
+  $('#temizlik-hepsi').checked = T.ogeler.length > 0 && s.length === T.ogeler.length;
+  $('#temizlik-hepsi').indeterminate = s.length > 0 && s.length < T.ogeler.length;
+  $('#btn-temizle').disabled = !s.length;
+  $('#b-temizlik').textContent = T.ogeler.length ? `${T.ogeler.length} öğe, ${boyutYazi(toplam)}` : 'önceki firmadan kalanlar';
+}
+$('#temizlik-liste').addEventListener('change', (e) => {
+  const i = e.target.dataset.t;
+  if (i == null) return;
+  T.ogeler[+i].secili = e.target.checked;
+  temizlikOzet();
+});
+$('#temizlik-hepsi').addEventListener('change', () => {
+  for (const o of T.ogeler) o.secili = $('#temizlik-hepsi').checked;
+  temizlikCiz();
+});
+$('#btn-temizlik-tara').onclick = temizlikTara;
+$('#btn-yeni-firma').onclick = () => yeniFirma(null);
+$('#btn-temizle').onclick = async () => {
+  const s = T.ogeler.filter((o) => o.secili);
+  if (!s.length) return;
+  const firmalar = [...new Set(s.map((o) => o.firma).filter(Boolean))];
+  const c = await sor(`${s.length} öğe (${boyutYazi(s.reduce((t, o) => t + o.boyut, 0))}) silinsin mi?` +
+    (firmalar.length ? `\nFirmalar: ${firmalar.join(', ')}` : '') + '\nWindows\'ta Geri Dönüşüm Kutusu\'na gönderilir.',
+  [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'evet', yazi: 'Seçilenleri temizle', birincil: true }]);
+  if (c !== 'evet') return;
+  try {
+    const r = await motor('temizlik_yap', { yollar: s.map((o) => o.path), firmalar: D.ayar.firmalar, cikti: D.ayar.cikti }, { ad: 'Temizleniyor' });
+    log(`Temizlik bitti: ${r.silinen.length} öğe, ${boyutYazi(r.bosalan)}${r.hatali.length ? `; ${r.hatali.length} öğe silinemedi` : ''}.`);
+  } catch { /* log'a yazıldı */ }
+  temizlikTara();
+};
+
+// ------------------------------------------------------------------ şifreli günlükler (Ayarlar)
+async function logGunleriniDoldur() {
+  try {
+    const r = await motor('log_gunler', {}, { sessiz: true });
+    $('#log-gun').innerHTML = r.gunler.length ? r.gunler.map((g) => `<option>${kacis(g)}</option>`).join('') : '<option value="">günlük yok</option>';
+    $('#log-klasor').textContent = 'Klasör: ' + r.klasor;
+  } catch { $('#log-gun').innerHTML = '<option value="">günlük yok</option>'; }
+}
+async function logCoz(farkliKaydet) {
+  const gun = $('#log-gun').value;
+  if (!gun) return;
+  const hedef = farkliKaydet
+    ? await api.dosya.kaydetSec({ baslik: 'Çözülmüş günlüğü kaydet', yol: `urun_log_${gun}.txt`, filtre: [{ name: 'Metin', extensions: ['txt'] }] })
+    : await api.yol.gecici(`urun_log_${gun}.txt`);
+  if (!hedef) return;
+  try {
+    await motor('log_coz', { gun, hedef }, { sessiz: true });
+    if (farkliKaydet) $('#log-klasor').textContent = 'Kaydedildi: ' + hedef;
+    else await api.dosya.uygulamaylaAc(hedef);
+  } catch (e) { $('#log-klasor').textContent = 'Çözülemedi: ' + e.message; }
+}
+$('#btn-log-coz').onclick = () => logCoz(false);
+$('#btn-log-kaydet').onclick = () => logCoz(true);
+
 // ------------------------------------------------------------------ genel düğmeler
 $('#btn-durdur').onclick = () => { if (D.is) api.motor.iptal(D.is.id); };
 $('#btn-firma-klasor').onclick = async () => api.dosya.goster(await firmaKlasoru());
 $('#firma').addEventListener('input', oturumKaydetG);
-$('#btn-yeni').onclick = async () => {
+$('#btn-yeni').onclick = () => yeniFirma();
+// Oturumu sıfırlar: firma adı, yazılı liste, ürün listesi, menü dosyaları, broşür kesimleri, galeri ve çıktı durumu.
+async function yeniFirma(git = 'kaynak') {
   if (await sor('Yeni müşteriye başlansın mı? Firma adı, liste ve menü dosyaları temizlenir (resim kütüphanesi ve ayarlar kalır).',
-    [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'evet', yazi: 'Temizle', birincil: true }]) !== 'evet') return;
+    [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'evet', yazi: 'Temizle', birincil: true }]) !== 'evet') return false;
   $('#firma').value = ''; $('#liste').value = ''; $('#metin').value = '';
   D.dosyalar = []; D.kirpmalar = {}; D.galeri.clear(); D.ciktiOk = false;
   $('#hazirKlasor').value = '';
   $('#sonuc').className = 'sonuc';
   $('#sonuc').innerHTML = '<p class="bos">Çıktı, firma klasörüne kaydedilir.</p>';
   $('#ilerleme').hidden = true;
+  $$('input[name="kaynak"]').forEach((r) => { r.checked = r.value === 'liste'; });
+  kaynakDegisti();
   dosyalariGoster();
   await listeyiYenile();
-  adimaGit('kaynak');
-};
+  oturumKaydet();
+  log('Yeni firma: oturum sıfırlandı.');
+  if (git) adimaGit(git);
+  return true;
+}
 $('#kayit-ac').onclick = () => {
   const g = $('#kayit-govde');
   g.hidden = !g.hidden;
@@ -752,6 +999,8 @@ document.addEventListener('keydown', (e) => {
   D.dosyalar = o.dosyalar || [];
   D.kirpmalar = o.kirpmalar || {};
   formuDoldur();
+  muzikFormu();
+  muzikSiraCiz();
   dosyalariGoster();
   await listeyiYenile();
   adimaGit(o.adim || 'kaynak');

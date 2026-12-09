@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
+const gunluk = require('./gunluk');
 
 const GITHUB = { owner: 'MuammerGrG', repo: 'UrunResimIndirici' };
 let pencere = null;
@@ -20,11 +21,14 @@ const VARSAYILAN = () => ({
   proOpsiyonlar: 'Soğanlı, Soğansız, Domatesli, Domatessiz, Marullu, Marulsuz, Soslu, Sossuz, Patatesli, Patatessiz, Turşulu, Turşusuz, Mayonezli, Mayonezsiz, Ketçaplı, Ketçapsız, Acılı, Acısız',
   proIcecekOpsiyon: false, proDemoTemizle: true, fiyat: 1, kdv: 10, seviye: 1, sutunlar: null,
   tema: 'sistem', eskiAktarildi: false,
+  // Müzik İndirici
+  muzikKlasor: path.join(app.getPath('music'), 'UrunResimIndirici'), muzikKalite: '320', muzikAdet: 100, muzikUlke: 'TR', muzikSanatciKlasoru: true,
 });
 let ayar = VARSAYILAN();
 
 function ayarOku() {
   try { ayar = { ...VARSAYILAN(), ...JSON.parse(fs.readFileSync(ayarYolu(), 'utf8')) }; } catch { ayar = VARSAYILAN(); }
+  for (const k of ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar']) gunluk.gizliEkle(ayar[k]);
 }
 function ayarYaz() {
   try {
@@ -92,7 +96,10 @@ async function eskiyiOtomatikBul() {
 
 // ------------------------------------------------------------------ log dosyası
 const logYolu = () => path.join(app.getPath('userData'), 'son_log.txt');
-function logDosya(m) {
+// Şifreli günlüğün klasörü: kurulum klasörü\log (yazılamazsa %LOCALAPPDATA%\UrunResimIndirici\log)
+const logKlasoruAday = () => path.join(app.isPackaged ? path.dirname(process.execPath) : __dirname, 'log');
+function logDosya(m, sifreli = true) {
+  if (sifreli) gunluk.yaz(m);   // motorun kendi log olayları motor tarafında zaten şifreli yazılır
   try { fs.appendFileSync(logYolu(), new Date().toTimeString().slice(0, 8) + ' ' + m + '\n', 'utf8'); } catch { /* */ }
 }
 
@@ -109,7 +116,7 @@ function motorBaslat() {
   motor.tampon = '';
   let hazirCoz;
   motor.hazir = new Promise((c) => { hazirCoz = c; });
-  const s = spawn(yol, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const s = spawn(yol, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LOG_KLASORU: gunluk.klasor() || logKlasoruAday() } });
   motor.surec = s;
   s.stdout.setEncoding('utf8');
   s.stdout.on('data', (parca) => {
@@ -123,7 +130,7 @@ function motorBaslat() {
       try { m = JSON.parse(satir); } catch { logDosya('motor: ' + satir); continue; }
       if (m.olay === 'hazir') { hazirCoz(m); continue; }
       if (m.olay) {
-        if (m.olay === 'log') logDosya(m.metin);
+        if (m.olay === 'log') logDosya(m.metin, false);
         pencere?.webContents.send('motor:olay', m);
         continue;
       }
@@ -236,7 +243,11 @@ function notTemizle(n) {
 // ------------------------------------------------------------------ IPC
 function ipc() {
   ipcMain.handle('ayar:al', () => ({ ...ayar }));
-  ipcMain.handle('ayar:kaydet', (_e, yeni) => { ayar = { ...ayar, ...yeni }; ayarYaz(); return { ...ayar }; });
+  ipcMain.handle('ayar:kaydet', (_e, yeni) => {
+    ayar = { ...ayar, ...yeni }; ayarYaz();
+    for (const k of ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar']) gunluk.gizliEkle(ayar[k]);
+    return { ...ayar };
+  });
   ipcMain.handle('ayar:eskiAktar', async () => {
     const r = await dialog.showOpenDialog(pencere, { title: 'Eski sürümün ayarlar.json dosyası', filters: [{ name: 'Ayarlar', extensions: ['json'] }], properties: ['openFile'] });
     if (r.canceled || !r.filePaths[0]) return null;
@@ -280,6 +291,8 @@ function ipc() {
     else { fs.mkdirSync(y, { recursive: true }); shell.openPath(y); }
   });
   ipcMain.handle('dosya:logAc', () => shell.openPath(logYolu()));
+  ipcMain.handle('dosya:uygulamaylaAc', (_e, y) => { if (y && fs.existsSync(y)) return shell.openPath(y); return 'yok'; });
+  ipcMain.handle('yol:gecici', (_e, ad) => path.join(os.tmpdir(), path.basename(String(ad || 'dosya.txt'))));
   ipcMain.handle('yol:birlestir', (_e, ...p) => path.join(...p));
   ipcMain.handle('yol:ad', (_e, y) => path.basename(y || ''));
   ipcMain.handle('disari', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
@@ -297,7 +310,9 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (pencere) { if (pencere.isMinimized()) pencere.restore(); pencere.focus(); } });
   app.whenReady().then(() => {
+    gunluk.kur(logKlasoruAday());
     ayarOku();
+    gunluk.yaz(`Ürün Resim İndirici v${app.getVersion()} açıldı`);
     try { fs.writeFileSync(logYolu(), `Ürün Resim İndirici v${app.getVersion()}  ${new Date().toLocaleString('tr-TR')}\n`, 'utf8'); } catch { /* */ }
     nativeTheme.themeSource = ayar.tema === 'koyu' ? 'dark' : ayar.tema === 'acik' ? 'light' : 'system';
     // Galerideki resimler: resim://yerel/<kodlanmış tam yol>  → dosya doğrudan okunur

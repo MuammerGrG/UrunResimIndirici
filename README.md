@@ -23,6 +23,17 @@ bulamazsa **Ayarlar → Eski sürümün ayarlarını içe aktar** ile `ayarlar.j
    dosyayı karta sürükleyip bırakmak da olur.
 4. **POS çıktısı** — `.sql` yedeği ya da Pro veritabanı, `Firmalar\<firma>` klasörüne yazılır.
 
+### Araçlar
+- **Müzik İndirici** — YouTube'dan MP3 (128 / 192 / 320 kbps): tek parça ya da bağlantı, sanatçının en
+  iyileri, YouTube listesi, Spotify listesi / albümü (herkese açık sayfadan, anahtarsız) ve ülkeye göre
+  YouTube Top 50. Canlı, remix, cover gibi sürümler atlanır; her sanatçıya ayrı klasör, var olan şarkılar
+  tekrar inmez. İlk kullanımda ücretsiz yt-dlp ve ffmpeg bir kez indirilir.
+- **Temizlik** — önceki firmadan kalan çıktı dosyalarını ve geçici menü klasörlerini listeler, seçilenleri
+  Geri Dönüşüm Kutusu'na gönderir. Resim kütüphanesine ve POS programının canlı veritabanına dokunmaz.
+  **Yeni firma** oturumu (liste, ürünler, firma adı, seçili dosyalar) sıfırlar.
+- **Günlükler** — kurulum klasöründeki `log\` altında gün gün şifreli tutulur (30 gün), API anahtarları
+  yazılmaz. **Ayarlar → Logları aç/çöz** ile okunur.
+
 Menü resmi okumak için ücretsiz bir Gemini anahtarı gerekir
 ([aistudio.google.com/apikey](https://aistudio.google.com/apikey), kart istemez). Yazılı liste,
 Excel ve resim indirme anahtarsız çalışır. İnternetsiz okumak istersen Ollama seçilebilir.
