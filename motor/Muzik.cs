@@ -18,6 +18,9 @@ public static class Muzik
 {
     public const string YtDlpUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
     public const string FfmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+    // Sürümlerle birlikte yayınlanan SHA-256 listeleri: indirilen dosya taşınmadan / açılmadan önce doğrulanır
+    public const string YtDlpOzetUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+    public const string FfmpegOzetUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256";
 
     public static readonly Dictionary<string, string> Ulkeler = new()
     {
@@ -234,7 +237,28 @@ public static class Muzik
 
     static readonly SemaphoreSlim AracKilit = new(1, 1);
 
-    static async Task Indir(string url, string hedef, Action<string, double?> ilerleme, string ad, CancellationToken t)
+    /// <summary>"&lt;sha256&gt;  &lt;dosya&gt;" satırlarından (sha256sum biçimi, "*dosya" dahil) istenen dosyanın özeti.</summary>
+    public static string OzetBul(string liste, string dosyaAdi)
+    {
+        foreach (var s in Py.SplitLines(liste ?? ""))
+        {
+            var m = Regex.Match(s.Trim(), @"^([0-9a-fA-F]{64})\s+\*?(.+)$");
+            if (m.Success && string.Equals(Path.GetFileName(m.Groups[2].Value.Trim()), dosyaAdi, StringComparison.OrdinalIgnoreCase))
+                return m.Groups[1].Value.ToLowerInvariant();
+        }
+        return null;
+    }
+
+    static async Task<string> BeklenenOzet(string listeUrl, string dosyaAdi, CancellationToken t)
+    {
+        using var c = await Arama.Http.GetAsync(listeUrl, t);
+        if (!c.IsSuccessStatusCode) throw new HataMesaji($"{dosyaAdi} için SHA-256 listesi indirilemedi (HTTP {(int)c.StatusCode}).");
+        return OzetBul(await c.Content.ReadAsStringAsync(t), dosyaAdi)
+               ?? throw new HataMesaji($"SHA-256 listesinde {dosyaAdi} yok; dosya doğrulanamadı.");
+    }
+
+    /// <summary>Dosyayı indirir, SHA-256'sını <paramref name="ozet"/> ile karşılaştırır; tutmazsa siler ve hata verir.</summary>
+    static async Task Indir(string url, string hedef, Action<string, double?> ilerleme, string ad, string ozet, CancellationToken t)
     {
         var gecici = hedef + ".part";
         using (var c = await Arama.Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, t))
@@ -256,6 +280,13 @@ public static class Muzik
                 }
             }
         }
+        string gercek;
+        using (var f = File.OpenRead(gecici)) gercek = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f, t)).ToLowerInvariant();
+        if (!string.Equals(gercek, ozet, StringComparison.OrdinalIgnoreCase))
+        {
+            try { File.Delete(gecici); } catch { }
+            throw new HataMesaji($"{ad} doğrulanamadı (SHA-256 tutmuyor); dosya silindi. Sürüm yeni yayınlanıyor olabilir, biraz sonra tekrar dene.");
+        }
         File.Move(gecici, hedef, true);
     }
 
@@ -276,7 +307,7 @@ public static class Muzik
                 try
                 {
                     log(File.Exists(yt) ? "yt-dlp güncelleniyor…" : "İlk kullanım: yt-dlp indiriliyor (GitHub, ~18 MB)…");
-                    await Indir(YtDlpUrl, yt, ilerleme, "yt-dlp", t);
+                    await Indir(YtDlpUrl, yt, ilerleme, "yt-dlp", await BeklenenOzet(YtDlpOzetUrl, "yt-dlp.exe", t), t);
                     File.SetLastWriteTime(yt, DateTime.Now);
                 }
                 catch (Exception e) when (File.Exists(yt) && e is not OperationCanceledException) { log("  yt-dlp güncellenemedi, eskisi kullanılacak: " + e.Message); }
@@ -285,7 +316,7 @@ public static class Muzik
             {
                 log("İlk kullanım: ffmpeg indiriliyor (GitHub, ~90 MB, bir kez)…");
                 var zip = Path.Combine(k, "ffmpeg.zip");
-                await Indir(FfmpegUrl, zip, ilerleme, "ffmpeg", t);
+                await Indir(FfmpegUrl, zip, ilerleme, "ffmpeg", await BeklenenOzet(FfmpegOzetUrl, Path.GetFileName(new Uri(FfmpegUrl).LocalPath), t), t);
                 ilerleme("ffmpeg açılıyor…", null);
                 using (var z = ZipFile.OpenRead(zip))
                     foreach (var e in z.Entries)
@@ -318,17 +349,73 @@ public static class Muzik
         using var p = new Process { StartInfo = psi };
         try { p.Start(); }
         catch (System.ComponentModel.Win32Exception e) { throw new HataMesaji($"{Path.GetFileName(exe)} çalıştırılamadı: {e.Message}"); }
+        // Windows: süreç, Motor.exe kapanınca (çökse bile) birlikte öldürülen iş nesnesine (Job Object) bağlanır
+        if (OperatingSystem.IsWindows()) IsNesnesi.Bagla(p);
         var kilit = new object();
-        using var kayit = t.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } });
-        async Task Oku(StreamReader r)
+        try
         {
-            string s;
-            while ((s = await r.ReadLineAsync()) != null) lock (kilit) satir(s);
+            using var kayit = t.Register(() => Oldur(p));
+            async Task Oku(StreamReader r)
+            {
+                string s;
+                while ((s = await r.ReadLineAsync()) != null) lock (kilit) satir(s);
+            }
+            await Task.WhenAll(Oku(p.StandardOutput), Oku(p.StandardError));
+            await p.WaitForExitAsync(CancellationToken.None);
         }
-        await Task.WhenAll(Oku(p.StandardOutput), Oku(p.StandardError));
-        await p.WaitForExitAsync(CancellationToken.None);
+        finally { Oldur(p); }   // satır işleyicisi hata fırlatsa da yt-dlp / ffmpeg yetim kalmaz
         t.ThrowIfCancellationRequested();
         return p.ExitCode;
+    }
+
+    static void Oldur(Process p)
+    {
+        try { if (!p.HasExited) p.Kill(true); } catch { }
+    }
+
+    /// <summary>KILL_ON_JOB_CLOSE iş nesnesi: tutamacı Motor.exe kapanınca kapanır ve bağlı tüm alt süreçler ölür.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    static class IsNesnesi
+    {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct TemelSinir
+        {
+            public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass, SchedulingClass;
+        }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct GcSayac { public ulong R1, R2, R3, R4, R5, R6; }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct GenisSinir
+        {
+            public TemelSinir Temel;
+            public GcSayac Io;
+            public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+        }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr CreateJobObject(IntPtr a, string ad);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetInformationJobObject(IntPtr is_, int sinif, ref GenisSinir bilgi, uint boy);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool AssignProcessToJobObject(IntPtr is_, IntPtr surec);
+
+        const uint KillOnJobClose = 0x2000;
+        static readonly Lazy<IntPtr> Tutamac = new(() =>
+        {
+            var h = CreateJobObject(IntPtr.Zero, null);
+            if (h == IntPtr.Zero) return IntPtr.Zero;
+            var b = new GenisSinir { Temel = new TemelSinir { LimitFlags = KillOnJobClose } };
+            return SetInformationJobObject(h, 9, ref b, (uint)System.Runtime.InteropServices.Marshal.SizeOf<GenisSinir>()) ? h : IntPtr.Zero;
+        });
+
+        public static void Bagla(Process p)
+        {
+            try { if (Tutamac.Value != IntPtr.Zero) AssignProcessToJobObject(Tutamac.Value, p.Handle); } catch { }
+        }
     }
 
     static readonly string[] Ortak = { "--encoding", "utf-8", "--no-warnings", "--ignore-config", "--no-colors" };
@@ -653,12 +740,24 @@ public static class Muzik
         return "indi";
     }
 
-    static void YarimSil(string klasor, string dosyaAdi)
+    // yt-dlp / ffmpeg ara dosyaları: "ad.webm", "ad.m4a", "ad.temp.mp3", "ad.webm.part", "ad.mp3" …
+    static readonly Regex AraDosya = new(@"^\.(?:temp\.)?[A-Za-z0-9]{2,5}(?:\.part)?(?:\.ytdl)?$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Yarım kalan indirmenin dosyalarını siler. Hedef .mp3 indirmeden önce yoktu (varsa "zaten var" denip atlanır),
+    /// bu yüzden iptal / hata sonrası kalan .mp3 de yarımdır (dönüştürme yarıda kesilmiş olabilir) ve silinir.
+    /// Yalnızca bu parçanın adıyla başlayıp bilinen ara uzantıyla biten dosyalar silinir; başka şarkıya dokunulmaz.
+    /// </summary>
+    internal static void YarimSil(string klasor, string dosyaAdi)
     {
         try
         {
-            foreach (var f in Directory.GetFiles(klasor, dosyaAdi + ".*"))
-                if (!f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) || new FileInfo(f).Length == 0) File.Delete(f);
+            foreach (var f in Directory.GetFiles(klasor))
+            {
+                var ad = Path.GetFileName(f);
+                if (ad.Length > dosyaAdi.Length && ad.StartsWith(dosyaAdi, StringComparison.Ordinal) && AraDosya.IsMatch(ad[dosyaAdi.Length..]))
+                    try { File.Delete(f); } catch { }
+            }
         }
         catch { }
     }
