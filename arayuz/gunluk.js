@@ -1,6 +1,8 @@
 // Şifreli günlük (log): motor/Gunluk.cs ile aynı biçim. Her satır: base64(nonce[12] | etiket[16] | şifreli metin), AES-256-GCM.
 // Anahtar programın içindeki sabitten türetilir: gerçek gizlilik değil, dosyanın düz okunmasını engelleyen karartma.
 // Klasör: <kurulum klasörü>\log, yazılamıyorsa %LOCALAPPDATA%\UrunResimIndirici\log. Dosya: yyyy-MM-dd.log.enc
+// Yalnızca motor çalışmıyorken kullanılır (main.js logDosya): motor açıkken satırlar ona gider (yerel PostgreSQL'de şifreli);
+// buraya yazılanlar veritabanı açılınca motor tarafından oraya taşınıp silinir. Saklama süresi 15 gün (KVKK).
 'use strict';
 const crypto = require('crypto');
 const fs = require('fs');
@@ -68,7 +70,7 @@ function yaz(mesaj, kaynak = 'arayuz') {
   } catch { /* günlük yazılamaması programı durdurmamalı */ }
 }
 
-function eskileriSil(gunSayisi = 30) {
+function eskileriSil(gunSayisi = 15) {
   try {
     const simdi = Date.now();
     for (const f of fs.readdirSync(klasor)) {

@@ -167,6 +167,7 @@ public class TemizlikTestleri
     }
 }
 
+[Collection("Statik")]
 public class GunlukTestleri
 {
     [Fact]

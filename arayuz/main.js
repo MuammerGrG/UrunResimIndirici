@@ -14,7 +14,7 @@ let pencere = null;
 const ayarYolu = () => path.join(app.getPath('userData'), 'ayarlar.json');
 const belgeler = () => path.join(app.getPath('documents'), 'UrunResimIndirici');
 const VARSAYILAN = () => ({
-  saglayici: 'gemini', geminiAnahtar: '', groqAnahtar: '', mistralAnahtar: '', model: '', ollamaModel: '',
+  saglayici: 'gemini', geminiAnahtar: '', groqAnahtar: '', nvidiaAnahtar: '', mistralAnahtar: '', model: '', ollamaModel: '',
   cikti: path.join(belgeler(), 'Urun_Resimleri'), yerelArsiv: '', firmalar: path.join(belgeler(), 'Firmalar'),
   // Teslim klasörü: POS çıktısının DÜZ (şifresiz) kopyası buraya yazılır. Firmalar klasöründeki arşiv kopyası şifrelidir (KVKK).
   teslim: path.join(belgeler(), 'Teslim'), kvkkGun: 15,
@@ -27,8 +27,13 @@ const VARSAYILAN = () => ({
   muzikKlasor: muzikVarsayilan(), muzikKalite: '320', muzikAdet: 100, muzikUlke: 'TR', muzikSanatciKlasoru: true,
   // Tek Resim (isteğe bağlı, kullanıcının kendi ücretsiz anahtarları)
   pexelsAnahtar: '', pixabayAnahtar: '',
+  // Yerel PostgreSQL (ayarlar, şifreli günlükler, imha kaydı). Kapalıysa ya da başlatılamazsa dosya modunda çalışılır.
+  veritabani: true,
 });
-const GIZLI_ANAHTARLAR = ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar', 'pexelsAnahtar', 'pixabayAnahtar'];
+// Gizli ayarlar (adı "Anahtar" ile biten her alan): motor şifreleyip saklar (veritabanı ya da anahtarlar.enc.json);
+// ayarlar.json'a ve veritabanına asla düz yazılmaz.
+const GIZLI_ANAHTARLAR = ['geminiAnahtar', 'groqAnahtar', 'nvidiaAnahtar', 'mistralAnahtar', 'pexelsAnahtar', 'pixabayAnahtar'];
+const gizliMi = (k) => /.Anahtar$/.test(k);
 // Eski Müzik İndirici (Python) şarkıları Müzik\MuzikIndirici\music altına indiriyordu; varsa aynı yerden devam edilir
 // (mükerrer kontrolü eski dosyaları da tanır).
 function muzikVarsayilan() {
@@ -39,19 +44,44 @@ function muzikVarsayilan() {
 }
 let ayar = VARSAYILAN();
 
-function ayarOku() {
-  try { ayar = { ...VARSAYILAN(), ...JSON.parse(fs.readFileSync(ayarYolu(), 'utf8')) }; } catch { ayar = VARSAYILAN(); }
+// Ayarlar motor üzerinden okunur / yazılır (ayar_oku / ayar_yaz): API anahtarları orada şifrelenir.
+let anaSayac = 5000000;
+function dosyadanAyar() {
+  try { return JSON.parse(fs.readFileSync(ayarYolu(), 'utf8')); } catch { return {}; }
+}
+async function ayarOku() {
+  try {
+    const r = await motorIstek('ayar_oku', {}, ++anaSayac);
+    delete r._depo;
+    ayar = { ...VARSAYILAN(), ...r };
+  } catch (e) {
+    // Motor yoksa: dosyadaki ayarlar (şifreli anahtarlar motor gelince okunur)
+    ayar = { ...VARSAYILAN(), ...dosyadanAyar() };
+    logDosya('Uyarı: ayarlar motor olmadan okundu: ' + (e?.hata || e?.message || e));
+  }
   for (const k of GIZLI_ANAHTARLAR) gunluk.gizliEkle(ayar[k]);
 }
-function ayarYaz() {
+async function ayarYaz() {
+  for (const k of GIZLI_ANAHTARLAR) gunluk.gizliEkle(ayar[k]);
   try {
-    fs.mkdirSync(path.dirname(ayarYolu()), { recursive: true });
-    fs.writeFileSync(ayarYolu(), JSON.stringify(ayar, null, 2), 'utf8');
-  } catch (e) { logDosya('Ayar yazılamadı: ' + e.message); }
+    const r = await motorIstek('ayar_yaz', { ayar }, ++anaSayac);
+    delete r._depo;
+    ayar = { ...VARSAYILAN(), ...r };
+  } catch (e) {
+    // Yedek: gizli olmayan ayarlar dosyaya; yeni anahtarlar düz yazılmaz (yalnızca bu oturumda bellekte kalır)
+    try {
+      const eski = dosyadanAyar();
+      const duz = {};
+      for (const [k, v] of Object.entries(ayar)) duz[k] = gizliMi(k) ? (eski[k] || '') : v;
+      fs.mkdirSync(path.dirname(ayarYolu()), { recursive: true });
+      fs.writeFileSync(ayarYolu(), JSON.stringify(duz, null, 2), 'utf8');
+      logDosya('Uyarı: ayarlar motor olmadan kaydedildi; yeni API anahtarları bu oturumdan sonra saklanmaz: ' + (e?.hata || e?.message || e));
+    } catch (h) { logDosya('Ayar yazılamadı: ' + h.message); }
+  }
 }
 
 // Eski (Python, v3.x) sürümün ayarlar.json'unu içe aktarır
-function eskiAyarlariAktar(json, klasor) {
+async function eskiAyarlariAktar(json, klasor) {
   const e = JSON.parse(json);
   const aktar = {
     geminiAnahtar: e.gemini_key, mistralAnahtar: e.mistral_key, saglayici: e.saglayici, model: e.gemini_model,
@@ -67,7 +97,7 @@ function eskiAyarlariAktar(json, klasor) {
   let n = 0;
   for (const [k, v] of Object.entries(aktar)) if (v !== undefined && v !== null && v !== '') { ayar[k] = v; n++; }
   ayar.eskiAktarildi = true;
-  ayarYaz();
+  await ayarYaz();
   return n;
 }
 
@@ -98,12 +128,12 @@ async function eskiyiOtomatikBul() {
       const json = fs.readFileSync(y, 'utf8');
       const e = JSON.parse(json);
       if (!('gemini_key' in e) && !('cikti' in e) && !('sql' in e)) continue;
-      const n = eskiAyarlariAktar(json, k);
+      const n = await eskiAyarlariAktar(json, k);
       return { klasor: k, sayi: n };
     } catch { /* yok */ }
   }
   ayar.eskiAktarildi = true;
-  ayarYaz();
+  await ayarYaz();
   return null;
 }
 
@@ -112,12 +142,20 @@ async function eskiyiOtomatikBul() {
 const eskiLogYolu = () => path.join(app.getPath('userData'), 'son_log.txt');
 // Şifreli günlüğün klasörü: kurulum klasörü\log (yazılamazsa %LOCALAPPDATA%\UrunResimIndirici\log)
 const logKlasoruAday = () => path.join(app.isPackaged ? path.dirname(process.execPath) : __dirname, 'log');
+// Motor çalışıyorsa satır ona gider (veritabanında şifreli günlük; yoksa onun şifreli dosyası), değilse doğrudan şifreli dosyaya.
 function logDosya(m, sifreli = true) {
-  if (sifreli) gunluk.yaz(m);   // motorun kendi log olayları motor tarafında zaten şifreli yazılır
+  if (!sifreli) return;   // motorun kendi log olayları motor tarafında zaten yazılır
+  if (motor.hazirMi && motor.surec) {
+    try {
+      motor.surec.stdin.write(JSON.stringify({ id: ++anaSayac, komut: 'log_yaz', arg: { mesaj: gunluk.maskele(m), kaynak: 'arayuz' } }) + '\n');
+      return;
+    } catch { /* aşağıda dosyaya */ }
+  }
+  gunluk.yaz(m);
 }
 
 // ------------------------------------------------------------------ motor
-const motor = { surec: null, sayac: 0, bekleyen: new Map(), tampon: '', hazir: null };
+const motor = { surec: null, sayac: 0, bekleyen: new Map(), tampon: '', hazir: null, hazirMi: false };
 
 function motorYolu() {
   if (app.isPackaged) return path.join(process.resourcesPath, 'motor', 'Motor.exe');
@@ -129,7 +167,7 @@ function motorBaslat() {
   motor.tampon = '';
   let hazirCoz;
   motor.hazir = new Promise((c) => { hazirCoz = c; });
-  const s = spawn(yol, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LOG_KLASORU: gunluk.klasor() || logKlasoruAday(), VERI_KLASORU: app.getPath('userData') } });
+  const s = spawn(yol, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LOG_KLASORU: gunluk.klasor() || logKlasoruAday(), VERI_KLASORU: app.getPath('userData'), URUN_ANA: '1' } });
   motor.surec = s;
   s.stdout.setEncoding('utf8');
   s.stdout.on('data', (parca) => {
@@ -141,7 +179,7 @@ function motorBaslat() {
       if (!satir) continue;
       let m;
       try { m = JSON.parse(satir); } catch { logDosya('motor: ' + satir); continue; }
-      if (m.olay === 'hazir') { hazirCoz(m); continue; }
+      if (m.olay === 'hazir') { motor.hazirMi = true; hazirCoz(m); continue; }
       if (m.olay) {
         if (m.olay === 'log') logDosya(m.metin, false);
         pencere?.webContents.send('motor:olay', m);
@@ -166,12 +204,14 @@ function motorBaslat() {
     motor.bekleyen.clear();
   };
   s.on('error', (e) => {
+    motor.hazirMi = false;
     logDosya('Motor başlatılamadı: ' + e.message);
     if (motor.surec === s) motor.surec = null;   // bir sonraki istekte yeniden denenir
     hazirCoz({ hata: e.message });
     bekleyenleriReddet('Motor başlatılamadı: ' + e.message);
   });
   s.on('exit', (kod) => {
+    motor.hazirMi = false;
     logDosya('Motor kapandı: ' + kod);
     hazirCoz({ hata: 'Motor kapandı' });          // hazır olmasını bekleyen istekler asılı kalmasın
     bekleyenleriReddet('Motor beklenmedik şekilde kapandı; işlemi tekrar başlat.');
@@ -266,15 +306,15 @@ function notTemizle(n) {
 // ------------------------------------------------------------------ IPC
 function ipc() {
   ipcMain.handle('ayar:al', () => ({ ...ayar }));
-  ipcMain.handle('ayar:kaydet', (_e, yeni) => {
-    ayar = { ...ayar, ...yeni }; ayarYaz();
-    for (const k of GIZLI_ANAHTARLAR) gunluk.gizliEkle(ayar[k]);
+  ipcMain.handle('ayar:kaydet', async (_e, yeni) => {
+    ayar = { ...ayar, ...yeni };
+    await ayarYaz();
     return { ...ayar };
   });
   ipcMain.handle('ayar:eskiAktar', async () => {
     const r = await dialog.showOpenDialog(pencere, { title: 'Eski sürümün ayarlar.json dosyası', filters: [{ name: 'Ayarlar', extensions: ['json'] }], properties: ['openFile'] });
     if (r.canceled || !r.filePaths[0]) return null;
-    const n = eskiAyarlariAktar(fs.readFileSync(r.filePaths[0], 'utf8'), path.dirname(r.filePaths[0]));
+    const n = await eskiAyarlariAktar(fs.readFileSync(r.filePaths[0], 'utf8'), path.dirname(r.filePaths[0]));
     return { sayi: n, ayar: { ...ayar } };
   });
   ipcMain.handle('ayar:eskiOtomatik', () => eskiyiOtomatikBul());
@@ -347,10 +387,11 @@ function ipc() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (pencere) { if (pencere.isMinimized()) pencere.restore(); pencere.focus(); } });
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     gunluk.kur(logKlasoruAday());
-    ayarOku();
-    gunluk.yaz(`Ürün Resim İndirici v${app.getVersion()} açıldı`);
+    motorBaslat();
+    await ayarOku();
+    logDosya(`Ürün Resim İndirici v${app.getVersion()} açıldı`);
     try { fs.rmSync(eskiLogYolu(), { force: true }); } catch { /* */ }   // eski sürümlerin düz logu
     nativeTheme.themeSource = ayar.tema === 'koyu' ? 'dark' : ayar.tema === 'acik' ? 'light' : 'system';
     // Galerideki resimler: resim://yerel/<kodlanmış tam yol>  → dosya doğrudan okunur
@@ -368,12 +409,20 @@ else {
       }
     });
     ipc();
-    motorBaslat();
     pencereAc();
     guncellemeKur();
+    // Yerel veritabanı: ilk açılışta indirilir / kurulur (ilerleme 'vt' olaylarıyla arayüze ve günlüğe), olmazsa dosya modu
+    motorIstek('vt_baslat', { kullan: ayar.veritabani !== false, indir: true }, ++anaSayac)
+      .catch((e) => logDosya('Veritabanı başlatılamadı: ' + (e?.hata || e)));
   });
+  // Kapanış: motor işleri durdurur, günlük kuyruğunu yazar ve veritabanı sunucusunu kapatır; en fazla 10 sn beklenir.
   app.on('window-all-closed', () => {
-    try { motor.surec?.stdin.write(JSON.stringify({ id: 0, komut: 'kapat', arg: {} }) + '\n'); } catch { /* */ }
-    app.quit();
+    const s = motor.surec;
+    if (!s) { app.quit(); return; }
+    let bitti = false;
+    const son = () => { if (!bitti) { bitti = true; app.quit(); } };
+    s.once('exit', son);
+    setTimeout(son, 10000);
+    try { s.stdin.write(JSON.stringify({ id: 0, komut: 'kapat', arg: {} }) + '\n'); } catch { son(); }
   });
 }

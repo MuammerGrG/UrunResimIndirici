@@ -112,6 +112,7 @@ api.motor.olay((o) => {
   } else if (o.olay === 'log') log(o.metin);
   else if (o.olay === 'metin') { $('#metin').value = o.metin; listeyiYenile(); }
   else if (o.olay === 'urun') urunOlayi(o);
+  else if (o.olay === 'vt') vtGoster(o);
 });
 
 // ------------------------------------------------------------------ soru penceresi
@@ -641,10 +642,12 @@ function ayarlariFormaYaz() {
   for (const id of ['geminiAnahtar', 'groqAnahtar', 'nvidiaAnahtar', 'mistralAnahtar', 'model', 'ollamaModel', 'cikti', 'firmalar', 'teslim', 'yerelArsiv']) $('#' + id).value = a[id] || '';
   for (const b of $$('[data-saglayici]')) b.setAttribute('aria-checked', String(b.dataset.saglayici === (a.saglayici || 'gemini')));
   for (const b of $$('[data-tema]')) b.setAttribute('aria-checked', String(b.dataset.tema === (a.tema || 'sistem')));
+  $('#veritabani').checked = a.veritabani !== false;
 }
 function ayarlariAc(uyari) {
   ayarlariFormaYaz();
   logGunleriniDoldur();
+  motor('vt_durum', {}, { sessiz: true }).then(vtGoster).catch(() => {});
   $('#ayar-uyari').hidden = !uyari;
   $('#ayar-uyari').textContent = uyari || '';
   $('#ayarlar').showModal();
@@ -666,8 +669,11 @@ $('#ayarlar').addEventListener('close', async () => {
   for (const id of ['geminiAnahtar', 'groqAnahtar', 'nvidiaAnahtar', 'mistralAnahtar', 'model', 'ollamaModel', 'cikti', 'firmalar', 'teslim', 'yerelArsiv']) yeni[id] = $('#' + id).value.trim();
   yeni.saglayici = $('[data-saglayici][aria-checked="true"]')?.dataset.saglayici || 'gemini';
   yeni.tema = $('[data-tema][aria-checked="true"]')?.dataset.tema || 'sistem';
+  yeni.veritabani = $('#veritabani').checked;
+  const vtDegisti = yeni.veritabani !== (D.ayar.veritabani !== false);
   await ayarKaydet(yeni);
   log('Ayarlar kaydedildi.');
+  if (vtDegisti) motor('vt_baslat', { kullan: yeni.veritabani, indir: true }, { sessiz: true }).then(vtGoster).catch((e) => log('Uyarı: veritabanı: ' + e.message));
   galeriYukle();
 });
 $('#btn-eski-aktar').onclick = async () => {
@@ -1015,8 +1021,8 @@ $('#btn-kvkk-kayit').onclick = async () => {
     const r = await motor('kvkk_kayit', {}, { sessiz: true });
     pre.textContent = r.satirlar.length ? r.satirlar.slice().reverse().map((x) => `${x.tarih}  ${x.firma}  (${x.yontem})\n` +
       `   dosyalar: ${(x.dosyalar || []).join('; ') || '—'}\n` +
-      `   tablolar: ${(x.tablolar || []).map((t) => `${t.tablo} ${t.satir}`).join(', ') || '—'}`).join('\n\n') + `\n\nDosya: ${r.yol}`
-      : `Henüz imha kaydı yok.\nDosya: ${r.yol}`;
+      `   tablolar: ${(x.tablolar || []).map((t) => `${t.tablo} ${t.satir}`).join(', ') || '—'}`).join('\n\n') + `\n\nKayıt yeri: ${r.yol}`
+      : `Henüz imha kaydı yok.\nKayıt yeri: ${r.yol}`;
     pre.hidden = false;
   } catch (e) { log('İmha kaydı okunamadı: ' + e.message); }
 };
@@ -1028,12 +1034,40 @@ async function kvkkOtomatik() {
   } catch (e) { log('KVKK denetimi yapılamadı: ' + e.message); }
 }
 
+// ------------------------------------------------------------------ yerel veritabanı (Ayarlar → Veritabanı)
+const VT_YAZI = { calisiyor: 'çalışıyor', kapali: 'kapalı', dosya: 'dosya modunda', indiriliyor: 'indiriliyor', kuruluyor: 'kuruluyor', baslatiliyor: 'başlatılıyor' };
+function vtGoster(d) {
+  if (!d || !d.durum) return;
+  D.vt = d;
+  $('#vt-durum').textContent = (VT_YAZI[d.durum] || d.durum) + (d.durum === 'indiriliyor' && d.yuzde != null ? ` %${d.yuzde}` : '') +
+    (d.durum === 'calisiyor' && d.port ? ` (127.0.0.1:${d.port})` : '');
+  $('#vt-mesaj').textContent = d.mesaj || '';
+  $('#btn-vt-yedek').disabled = d.durum !== 'calisiyor';
+  $('#btn-vt-yeniden').disabled = ['indiriliyor', 'kuruluyor', 'baslatiliyor'].includes(d.durum);
+}
+$('#btn-vt-yeniden').onclick = async () => {
+  try { vtGoster(await motor('vt_yeniden', {}, { ad: 'Veritabanı yeniden başlatılıyor' })); } catch { /* log'da */ }
+};
+$('#btn-vt-yedek').onclick = async () => {
+  const c = await sor('Yedek dosyası şifreli API anahtarlarını ve şifreli günlükleri (dükkân adları geçebilir) içerir. Güvenli bir yerde sakla, işin bitince sil.',
+    [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'evet', yazi: 'Yedek al', birincil: true }]);
+  if (c !== 'evet') return;
+  const t = new Date();
+  const ad = `urun_veritabani_${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}.sql`;
+  const hedef = await api.dosya.kaydetSec({ baslik: 'Veritabanı yedeği (pg_dump)', yol: ad, filtre: [{ name: 'SQL', extensions: ['sql'] }] });
+  if (!hedef) return;
+  try {
+    await motor('vt_yedek', { hedef }, { ad: 'Veritabanı yedekleniyor' });
+    $('#vt-mesaj').textContent = 'Yedek alındı: ' + hedef;
+  } catch (e) { $('#vt-mesaj').textContent = 'Yedek alınamadı: ' + e.message; }
+};
+
 // ------------------------------------------------------------------ şifreli günlükler (Ayarlar)
 async function logGunleriniDoldur() {
   try {
     const r = await motor('log_gunler', {}, { sessiz: true });
     $('#log-gun').innerHTML = r.gunler.length ? r.gunler.map((g) => `<option>${kacis(g)}</option>`).join('') : '<option value="">günlük yok</option>';
-    $('#log-klasor').textContent = 'Klasör: ' + r.klasor;
+    $('#log-klasor').textContent = 'Kayıt yeri: ' + r.klasor;
   } catch { $('#log-gun').innerHTML = '<option value="">günlük yok</option>'; }
 }
 async function logCoz(farkliKaydet, gun = $('#log-gun').value) {

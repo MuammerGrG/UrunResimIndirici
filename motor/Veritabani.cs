@@ -32,8 +32,11 @@ public static class Veritabani
         $"https://get.enterprisedb.com/postgresql/postgresql-{PgSurum}-windows-x64-binaries.zip",
         "https://sbp.enterprisedb.com/getfile.jsp?fileid=1260782",
     };
-    /// <summary>postgresql-17.12-3-windows-x64-binaries.zip — EnterpriseDB'nin yayınladığı .sha256 dosyasındaki değer.</summary>
-    public const string PgSha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+    /// <summary>
+    /// postgresql-17.12-3-windows-x64-binaries.zip (386 250 119 bayt) — EnterpriseDB'nin aynı adreste yayınladığı
+    /// "&lt;zip&gt;.sha256" dosyasındaki değer; indirilen dosyadan hesaplananla aynı olduğu doğrulandı.
+    /// </summary>
+    public const string PgSha256 = "6ae2465747d38647b156ad2465b16a3e463e88e4b22bd8e154333144c7b04ef4";
     public const string Kullanici = "urun", VeritabaniAdi = "urun";
 
     public static string Kok => Depo.YerelKok;
@@ -173,7 +176,7 @@ public static class Veritabani
     static async Task Indir(string url, string hedef)
     {
         var gecici = hedef + ".part";
-        Bildir("indiriliyor", $"PostgreSQL {PgSurum.Split('-')[0]} indiriliyor (bir kez, ~300 MB)...", 0);
+        Bildir("indiriliyor", $"PostgreSQL {PgSurum.Split('-')[0]} indiriliyor (bir kez, ~390 MB)...", 0);
         using (var c = await Arama.Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
         {
             if (!c.IsSuccessStatusCode) throw new HataMesaji($"PostgreSQL indirilemedi (HTTP {(int)c.StatusCode}).");
@@ -209,7 +212,7 @@ public static class Veritabani
     }
 
     /// <summary>Zip'ten yalnızca sunucunun gerektirdiği klasörler (pgAdmin, StackBuilder, belgeler, başlıklar alınmaz).</summary>
-    internal static readonly string[] GerekliKlasorler = { "bin/", "lib/", "share/" };
+    internal static readonly string[] GerekliKlasorler = { "bin/", "lib/", "share/", "server_license.txt" };
 
     internal static int ZipAc(string zip, string hedef)
     {

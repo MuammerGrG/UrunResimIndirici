@@ -37,28 +37,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: PostgreSQL zip SHA-256 (bilgi)
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $ad = "postgresql-17.12-3-windows-x64-binaries.zip"
-          $resmi = (Invoke-WebRequest -UseBasicParsing "https://get.enterprisedb.com/postgresql/$ad.sha256").Content
-          if ($resmi -is [byte[]]) { $resmi = [Text.Encoding]::ASCII.GetString($resmi) }
-          Invoke-WebRequest -UseBasicParsing "https://get.enterprisedb.com/postgresql/$ad" -OutFile "$env:RUNNER_TEMP\pg.zip"
-          $hesap = (Get-FileHash "$env:RUNNER_TEMP\pg.zip" -Algorithm SHA256).Hash.ToLower()
-          $boyut = (Get-Item "$env:RUNNER_TEMP\pg.zip").Length
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $z = [IO.Compression.ZipFile]::OpenRead("$env:RUNNER_TEMP\pg.zip")
-          $ust = $z.Entries | ForEach-Object { ($_.FullName -split '/')[0..1] -join '/' } | Sort-Object -Unique
-          $z.Dispose()
-          "resmi: $resmi`nhesap: $hesap`nboyut: $boyut`n$($ust -join "`n")" | Tee-Object -FilePath pgozet.txt
-
       - name: Motor test
         id: test
         shell: pwsh
         continue-on-error: true
         run: |
-          dotnet test motor.tests/Motor.Tests.csproj -c Release --logger "console;verbosity=normal" 2>&1 | Tee-Object -FilePath ci.txt
+          # Runner'da kurulu (kapalı) PostgreSQL varsa yalnızca entegrasyon testi için açılır; yoksa o test atlanır.
+          try {
+            $pg = Get-Service -Name "postgresql*" -ErrorAction Stop | Select-Object -First 1
+            Set-Service -InputObject $pg -StartupType Manual
+            Start-Service -InputObject $pg -ErrorAction Stop
+            $env:PG_TEST_BAGLANTI = "Host=127.0.0.1;Port=5432;Username=postgres;Password=root;Database=postgres;Timeout=10"
+            "PG_TEST_BAGLANTI ayarlandı ($($pg.Name))" | Tee-Object -FilePath ci.txt
+          } catch { "Runner PostgreSQL'i yok/açılamadı: $_" | Tee-Object -FilePath ci.txt }
+          dotnet test motor.tests/Motor.Tests.csproj -c Release --logger "console;verbosity=normal" 2>&1 | Tee-Object -FilePath ci.txt -Append
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Motor (tek exe)
@@ -104,20 +96,17 @@ jobs:
           $motor = Join-Path (Split-Path $exe) "resources\motor\Motor.exe"
           if (-not (Test-Path $motor)) { "Motor kurulumda yok" | Tee-Object -FilePath derle.txt -Append; exit 1 }
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          # Günlük artık yalnızca şifreli (KVKK): bugünün dosyası motorun log_coz komutuyla çözülür
+          # Günlük yalnızca şifreli (KVKK): yerel PostgreSQL'de ya da (yedek modda) .log.enc dosyalarında.
+          # Motorun log_coz komutu bugünün günlüğünü hangisindeyse oradan çözer (veritabanı kuruluysa başlatır).
+          $env:LOG_KLASORU = Join-Path (Split-Path $exe) "log"   # arayüzün motoruna verdiği günlük klasörü
           function GunlukOku {
             $gun = Get-Date -Format "yyyy-MM-dd"
-            $metin = ""
-            foreach ($k in @((Join-Path (Split-Path $exe) "log"), (Join-Path $env:LOCALAPPDATA "UrunResimIndirici\log"))) {
-              $d = Join-Path $k "$gun.log.enc"
-              if (-not (Test-Path $d)) { continue }
-              $istek = @{ id = 1; komut = "log_coz"; arg = @{ dosya = $d } } | ConvertTo-Json -Compress
-              $env:MOTOR_BEKLE = "1"
-              $c = $istek | & $motor 2>$null | Where-Object { $_ -match '"tamam":true' } | Select-Object -First 1
-              Remove-Item Env:MOTOR_BEKLE
-              if ($c) { $metin += "[$d]`n" + ($c | ConvertFrom-Json).sonuc.metin }
-            }
-            return $metin
+            $istek = @{ id = 1; komut = "log_coz"; arg = @{ gun = $gun } } | ConvertTo-Json -Compress
+            $env:MOTOR_BEKLE = "1"
+            $c = $istek | & $motor 2>$null | Where-Object { $_ -match '"id":1,"tamam"' } | Select-Object -First 1
+            Remove-Item Env:MOTOR_BEKLE
+            if ($c -and ($c | ConvertFrom-Json).tamam) { return "[$(($c | ConvertFrom-Json).sonuc.dosya)]`n" + ($c | ConvertFrom-Json).sonuc.metin }
+            return "günlük okunamadı: $c"
           }
           $p = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 12
@@ -159,13 +148,35 @@ jobs:
           $env:MOTOR_BEKLE = "1"
           $istek | & $motor 2>&1 | Select-Object -First 60 | Tee-Object -FilePath derle.txt -Append
           Remove-Item Env:MOTOR_BEKLE
+          # Yerel PostgreSQL (bilgi amaçlı): indir / kur / başlat, günlük yaz-oku, yedek, durdur
+          $yedek = Join-Path $env:TEMP "vt_yedek.sql"
+          $istek = @(
+            (@{ id = 1; komut = "vt_baslat"; arg = @{ indir = $true } } | ConvertTo-Json -Compress),
+            (@{ id = 2; komut = "log_yaz"; arg = @{ mesaj = "CI_VT_DENEME satırı" } } | ConvertTo-Json -Compress)
+          ) -join "`n"
+          $env:MOTOR_BEKLE = "1"
+          $istek | & $motor 2>&1 | Where-Object { $_ -match '"olay":"vt"|"tamam"|Uyarı|Veritabanı|taşındı' } | Select-Object -Last 25 | Tee-Object -FilePath derle.txt -Append
+          $istek = @(
+            (@{ id = 3; komut = "log_coz"; arg = @{ gun = (Get-Date -Format "yyyy-MM-dd") } } | ConvertTo-Json -Compress),
+            (@{ id = 4; komut = "vt_baslat"; arg = @{ indir = $false } } | ConvertTo-Json -Compress)
+          ) -join "`n"
+          $c = $istek | & $motor 2>&1
+          $vt = $c | Where-Object { $_ -match '"id":4,"tamam"' } | Select-Object -First 1
+          "VT durum: $vt" | Tee-Object -FilePath derle.txt -Append
+          $lc = $c | Where-Object { $_ -match '"id":3,"tamam"' } | Select-Object -First 1
+          "VT günlük: CI_VT_DENEME bulundu = $($lc -match 'CI_VT_DENEME'); kaynak = $(($lc | ConvertFrom-Json).sonuc.dosya)" | Tee-Object -FilePath derle.txt -Append
+          $c = (@{ id = 5; komut = "vt_yedek"; arg = @{ hedef = $yedek } } | ConvertTo-Json -Compress) | & $motor 2>&1 | Where-Object { $_ -match '"id":5,"tamam"' } | Select-Object -First 1
+          "VT yedek: $c ; boyut $((Get-Item $yedek -ErrorAction SilentlyContinue).Length)" | Tee-Object -FilePath derle.txt -Append
+          "VT yedekte düz anahtar/günlük yok: $(-not (Select-String -Path $yedek -Pattern 'CI_VT_DENEME' -Quiet -ErrorAction SilentlyContinue))" | Tee-Object -FilePath derle.txt -Append
+          Remove-Item Env:MOTOR_BEKLE
+          "postgres süreçleri sonra: $((Get-Process postgres -ErrorAction SilentlyContinue | Measure-Object).Count)" | Tee-Object -FilePath derle.txt -Append
 
       - name: Sonuçları ci-log dalına yaz
         if: always()
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force cilog | Out-Null
-          foreach ($f in 'ci.txt','derle.txt','ekran.png','pgozet.txt') { if (Test-Path $f) { Copy-Item $f cilog/ } }
+          foreach ($f in 'ci.txt','derle.txt','ekran.png') { if (Test-Path $f) { Copy-Item $f cilog/ } }
           "test=${{ steps.test.outcome }} motor=${{ steps.motor.outcome }} kurulum=${{ steps.kurulum.outcome }} deneme=${{ steps.deneme.outcome }} sha=${{ github.sha }}" | Set-Content cilog/durum.txt
           cd cilog
           git init -q

@@ -529,6 +529,7 @@ public static class Komutlar
 
             case "vt_yedek":
             {
+                await Veritabani.Gerekirse();
                 var hedef = await Veritabani.Yedek(S(a, "hedef"), c.T);
                 c.Log($"Veritabanı yedeği alındı: {hedef} (şifreli API anahtarları ve şifreli günlükler içerir).");
                 return new JsonObject { ["hedef"] = hedef };
