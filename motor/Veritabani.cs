@@ -15,7 +15,7 @@ namespace UrunMotor;
 ///     koddaki sabit SHA-256 ile doğrulanır, yalnızca bin\ lib\ share\ klasörleri %LOCALAPPDATA%\UrunResimIndirici\pgsql'e açılır.
 ///  2. initdb: %LOCALAPPDATA%\UrunResimIndirici\pgveri, scram-sha-256, UTF8, locale C; süper kullanıcı parolası rastgele,
 ///     DPAPI ile korunarak saklanır (pgparola.dpapi).
-///  3. pg_ctl ile yalnızca 127.0.0.1'de, bir kez seçilip saklanan boş bir portta başlatılır (pgayar.json).
+///  3. pg_ctl ile yalnızca 127.0.0.1'de, sabit 1959 portunda başlatılır (doluysa yedek port; pgayar.json).
 ///     Bayat postmaster.pid (çökmüş / öldürülmüş sunucudan) temizlenir; çalışan sunucu varsa ona bağlanılır.
 ///  4. Uygulama kapanınca durdurulur (pg_ctl stop -m fast).
 /// Herhangi bir adım olmazsa uygulama dosya modunda çalışmaya devam eder (<see cref="DosyaDepo"/>).
@@ -38,6 +38,7 @@ public static class Veritabani
     /// </summary>
     public const string PgSha256 = "6ae2465747d38647b156ad2465b16a3e463e88e4b22bd8e154333144c7b04ef4";
     public const string Kullanici = "urun", VeritabaniAdi = "urun";
+    public const int SabitPort = 1959;
 
     public static string Kok => Depo.YerelKok;
     public static string PgKlasor => Path.Combine(Kok, "pgsql");
@@ -374,13 +375,15 @@ public static class Veritabani
                 try { File.Delete(pidDosya); Gunluk.Yaz("Bayat postmaster.pid silindi (sunucu önceki oturumda düzgün kapanmamış)."); } catch { }
             }
         }
-        var port = KayitliPort() ?? 0;
-        if (port <= 0 || !PortBos(port))
+        // Sabit port 1959 (dış araçla bağlanırken hep aynı adres). Başka bir program tutuyorsa yedek port seçilir ve günlüğe yazılır.
+        var port = SabitPort;
+        if (!PortBos(port))
         {
-            if (port > 0) Gunluk.Yaz($"Kayıtlı port {port} başka bir programda; yeni port seçiliyor.");
-            port = BosPort();
-            PortKaydet(port);
+            var k = KayitliPort() ?? 0;
+            port = k > 0 && k != SabitPort && PortBos(k) ? k : BosPort();
+            Gunluk.Yaz($"Port {SabitPort} başka bir programda kullanılıyor; veritabanı geçici olarak {port} portunda açılıyor.");
         }
+        PortKaydet(port);
         var (kod, cikti) = await Calistir(Bin("pg_ctl"), new[]
         {
             "start", "-D", VeriKlasor, "-l", SunucuLogu, "-w", "-t", "90", "-o", $"-p {port} -c listen_addresses=127.0.0.1",
