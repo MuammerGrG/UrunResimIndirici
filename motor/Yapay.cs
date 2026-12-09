@@ -272,6 +272,7 @@ SADECE şu JSON'u döndür:
     public static async Task<string> Gemini(IList<string> grup, string anahtar, string modelTercih, string istem, Action<string> log,
         CancellationToken t, bool jsonMod = false, int resimBoyu = 1600)
     {
+        lock (UcretsizKapali) if (UcretsizKapali.Contains(anahtar)) throw new HataMesaji(UcretsizKapaliMesaj);
         var parcalar = new JsonArray();
         if (grup.Count > 0) log($"   {grup.Count} resim hazırlanıyor...");
         foreach (var g in grup)
@@ -280,7 +281,6 @@ SADECE şu JSON'u döndür:
             parcalar.Add(new JsonObject { ["inline_data"] = new JsonObject { ["mime_type"] = mime, ["data"] = veri } });
         }
         parcalar.Add(new JsonObject { ["text"] = istem });
-        lock (UcretsizKapali) if (UcretsizKapali.Contains(anahtar)) throw new HataMesaji(UcretsizKapaliMesaj);
         log("   Uygun Gemini modelleri soruluyor...");
         var modeller = new List<string>(await GeminiModelleri(anahtar, t));
         if (!string.IsNullOrWhiteSpace(modelTercih)) { modeller.Remove(modelTercih.Trim()); modeller.Insert(0, modelTercih.Trim()); }
@@ -501,19 +501,93 @@ SADECE şu JSON'u döndür:
     // ------------------------------------------------------------------ Groq (ücretsiz, hızlı yedek)
     static readonly Regex Dusunce = new(@"<think>.*?</think>", RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
+    /// <summary>Ücretsiz Groq: dakikada 8000 jeton (istenen cevap uzunluğu dahil), dakikada 30 istek.</summary>
+    internal const int GroqDakikaJeton = 7800, GroqDakikaIstek = 30;
+    internal const int GroqResimJeton = 1100;
+    static readonly List<(DateTime zaman, int jeton)> GroqGecmis = new();
+
+    /// <summary>Türkçe metin için kaba jeton tahmini (≈2,5 karakter / jeton).</summary>
+    internal static int JetonTahmini(string metin) => (int)Math.Ceiling((metin?.Length ?? 0) / 2.5);
+
+    /// <summary>İstenecek cevap uzunluğu: 7700 − girdi, en az 512 (maksCikti daha küçükse o), en fazla maksCikti.</summary>
+    internal static int GroqCikti(int girdi, int maksCikti) =>
+        Math.Min(maksCikti, Math.Max(Math.Min(512, maksCikti), 7700 - girdi));
+
+    /// <summary>Son 60 sn'deki isteklere göre yeni isteğin (jeton) beklemesi gereken süre.</summary>
+    internal static TimeSpan GroqBekleme(IList<(DateTime zaman, int jeton)> gecmis, DateTime simdi, int jeton,
+        int sinir = GroqDakikaJeton, int istekSiniri = GroqDakikaIstek)
+    {
+        var son = gecmis.Where(g => simdi - g.zaman < TimeSpan.FromSeconds(60)).OrderBy(g => g.zaman).ToList();
+        int toplam = son.Sum(g => g.jeton);
+        int adet = son.Count;
+        var bekle = TimeSpan.Zero;
+        // En eskiler pencereden düştükçe yer açılır
+        foreach (var g in son)
+        {
+            if (toplam + jeton <= sinir && adet < istekSiniri) break;
+            toplam -= g.jeton; adet--;
+            bekle = g.zaman.AddSeconds(60) - simdi;
+        }
+        return bekle < TimeSpan.Zero ? TimeSpan.Zero : bekle;
+    }
+
+    static async Task GroqSiraBekle(int jeton, Action<string> log, CancellationToken t)
+    {
+        while (true)
+        {
+            TimeSpan bekle;
+            lock (GroqGecmis)
+            {
+                var simdi = DateTime.UtcNow;
+                GroqGecmis.RemoveAll(g => simdi - g.zaman >= TimeSpan.FromSeconds(60));
+                bekle = GroqBekleme(GroqGecmis, simdi, Math.Min(jeton, GroqDakikaJeton));
+                if (bekle <= TimeSpan.Zero) { GroqGecmis.Add((simdi, jeton)); return; }
+            }
+            var sn = (int)Math.Ceiling(bekle.TotalSeconds);
+            log($"   Groq dakikalık sınır: {sn} sn bekleniyor...");
+            await Task.Delay(bekle + TimeSpan.FromMilliseconds(250), t);
+        }
+    }
+
+    /// <summary>"7.66s", "2m59.5s", "120ms", "1h2m" gibi Groq süresi → saniye.</summary>
+    internal static double? GroqSure(string s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return null;
+        s = s.Trim();
+        if (double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var duz)) return duz;
+        var ms = Regex.Matches(s, @"(\d+(?:\.\d+)?)(ms|h|m|s)");
+        if (ms.Count == 0) return null;
+        double toplam = 0;
+        foreach (Match m in ms)
+        {
+            var v = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            toplam += m.Groups[2].Value switch { "ms" => v / 1000, "h" => v * 3600, "m" => v * 60, _ => v };
+        }
+        return toplam;
+    }
+
+    /// <summary>429 cevabı günlük sınır mı (o gün beklemenin anlamı yok)?</summary>
+    internal static bool GroqGunlukMu(string ham, double? retryAfterSn)
+    {
+        var k = (ham ?? "").ToLowerInvariant();
+        return k.Contains("per day") || (ham ?? "").Contains("TPD") || (ham ?? "").Contains("RPD") || retryAfterSn > 120;
+    }
+
     public static async Task<string> Groq(IList<string> grup, string anahtar, string istem, Action<string> log, CancellationToken t,
-        bool jsonMod = false, int maksCikti = 6000)
+        bool jsonMod = false, int maksCikti = 6000, int resimBoyu = 1280)
     {
         grup = Resim.PdfleriAc(grup);
         if (grup.Count > GroqResimSiniri) throw new HataMesaji($"Groq bir istekte en fazla {GroqResimSiniri} resim alır.");
-        int boy = 1280;
+        int boy = resimBoyu;
         // Ücretsiz Groq dakikada 8000 jeton sayar; istenen cevap uzunluğu da buna dahil (yoksa HTTP 413)
-        int girdi = istem.Length / 3 + grup.Count * 1100 + 200;
+        int girdi = JetonTahmini(istem) + grup.Count * GroqResimJeton + 200;
         if (girdi > 7000) throw new HataMesaji("Groq için metin çok uzun (ücretsiz sınır dakikada 8000 jeton).");
-        int cikti = Math.Clamp(7700 - girdi, 512, maksCikti);
+        int cikti = GroqCikti(girdi, maksCikti);
         bool dusunmeAyari = true, jsonAyari = jsonMod;
-        for (int deneme = 0; deneme < 5; deneme++)
+        int duzeltme = 0, bekleme = 0, yogun = 0;
+        while (true)
         {
+            t.ThrowIfCancellationRequested();
             var icerik = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = istem });
             foreach (var g in grup)
                 icerik.Add(new JsonObject
@@ -528,7 +602,9 @@ SADECE şu JSON'u döndür:
             };
             if (dusunmeAyari) govde["reasoning_effort"] = "none";
             if (jsonAyari) govde["response_format"] = new JsonObject { ["type"] = "json_object" };
-            log($"   → Groq {GroqModel} deneniyor" + (deneme > 0 ? $" (tekrar {deneme})" : "") + "...");
+            await GroqSiraBekle(girdi + cikti, log, t);
+            int tekrar = duzeltme + bekleme + yogun;
+            log($"   → Groq {GroqModel} deneniyor" + (tekrar > 0 ? $" (tekrar {tekrar})" : "") + "...");
             var sw = Stopwatch.StartNew();
             int kod; string ham; HttpResponseMessage c;
             using (var nabiz = new Nabiz(log, (n, sn) => $"   … Groq çalışıyor ({sn} sn)"))
@@ -561,29 +637,41 @@ SADECE şu JSON'u döndür:
                 }
                 var hamK = ham.ToLowerInvariant();
                 if (kod is 401 or 403) throw new AnahtarHatasi("Groq anahtarı geçersiz — Ayarlar'dan yeniden gir.");
-                if (kod == 400 && dusunmeAyari && hamK.Contains("reasoning")) { dusunmeAyari = false; continue; }
-                if (kod == 400 && jsonAyari && (hamK.Contains("json") || hamK.Contains("response_format"))) { jsonAyari = false; continue; }
-                if (kod == 413 || (kod == 400 && (hamK.Contains("too large") || hamK.Contains("size"))))
+                if (kod is 400 or 413)
                 {
-                    if (cikti > 1024) { cikti = cikti * 2 / 3; continue; }
-                    if (boy > 700) { boy = boy * 2 / 3; continue; }
-                    throw new HataMesaji("Groq: istek ücretsiz sınır için çok büyük");
+                    if (++duzeltme > 5) throw new HataMesaji($"Groq isteği kabul etmedi (HTTP {kod})");
+                    if (kod == 400 && dusunmeAyari && hamK.Contains("reasoning")) { dusunmeAyari = false; continue; }
+                    if (kod == 400 && jsonAyari && (hamK.Contains("json") || hamK.Contains("response_format"))) { jsonAyari = false; continue; }
+                    if (kod == 413 || hamK.Contains("too large") || hamK.Contains("size"))
+                    {
+                        if (cikti > 1024) { cikti = cikti * 2 / 3; continue; }
+                        if (boy > 700) { boy = boy * 2 / 3; continue; }
+                        throw new HataMesaji("Groq: istek ücretsiz sınır için çok büyük");
+                    }
                 }
-                if (kod == 429 || kod >= 500)
+                if (kod == 429)
                 {
-                    var bekle = 6 * (deneme + 1);
-                    if (c.Headers.RetryAfter?.Delta is TimeSpan ra) bekle = (int)Math.Ceiling(ra.TotalSeconds) + 1;
-                    if (kod == 429 && (bekle > 60 || hamK.Contains("per day") || hamK.Contains("tokens per day")))
-                        throw new HataMesaji("Groq günlük ücretsiz sınırı doldu");
-                    if (deneme >= 2) throw new HataMesaji($"Groq yoğun (HTTP {kod})");
-                    log($"   Groq {(kod == 429 ? "dakikalık sınır" : "yoğun")}, {bekle} sn bekleniyor...");
+                    double? ra = c.Headers.RetryAfter?.Delta?.TotalSeconds;
+                    if (ra == null && c.Headers.TryGetValues("retry-after", out var rav)) ra = GroqSure(rav.FirstOrDefault());
+                    if (GroqGunlukMu(ham, ra)) throw new HataMesaji("Groq günlük ücretsiz sınırı doldu");
+                    if (++bekleme > 4) throw new HataMesaji("Groq dakikalık sınırı aşılamadı (HTTP 429)");
+                    double? reset = c.Headers.TryGetValues("x-ratelimit-reset-tokens", out var rt) ? GroqSure(rt.FirstOrDefault()) : null;
+                    var bekle = (int)Math.Ceiling(Math.Min(ra ?? reset ?? 30, 120)) + 1;
+                    log($"   Groq dakikalık sınır: {bekle} sn bekleniyor...");
+                    await Task.Delay(bekle * 1000, t);
+                    continue;
+                }
+                if (kod >= 500)
+                {
+                    if (++yogun > 2) throw new HataMesaji($"Groq yoğun (HTTP {kod})");
+                    var bekle = 6 * yogun;
+                    log($"   Groq yoğun (HTTP {kod}), {bekle} sn bekleniyor...");
                     await Task.Delay(bekle * 1000, t);
                     continue;
                 }
                 throw new HataMesaji($"Groq HTTP {kod}: {Regex.Replace(ham.Length > 200 ? ham[..200] : ham, @"\s+", " ")}");
             }
         }
-        throw new HataMesaji("Groq okuyamadı");
     }
 
     // ------------------------------------------------------------------ Ollama (yerel)
@@ -627,6 +715,8 @@ SADECE şu JSON'u döndür:
         if (adimlar.Count == 0) throw new AnahtarHatasi("Yapay zekâ anahtarı yok — Ayarlar'dan ücretsiz Gemini (ya da Groq) anahtarını gir.");
         var hatalar = new List<string>();
         AnahtarHatasi anahtarHatasi = null;
+        bool ucretsizKapali = false;
+        static string Kisa(string h, int n) => h == UcretsizKapaliMesaj || h.Length <= n ? h : h[..n];
         for (int i = 0; i < adimlar.Count; i++)
         {
             var (ad, f) = adimlar[i];
@@ -634,10 +724,22 @@ SADECE şu JSON'u döndür:
             try { return await f(); }
             catch (OperationCanceledException) when (t.IsCancellationRequested) { throw; }
             catch (AnahtarHatasi e) { anahtarHatasi = e; hatalar.Add(e.Message); log("   " + e.Message); }
-            catch (HataMesaji e) { hatalar.Add(e.Message); log($"   {ad} okuyamadı ({(e.Message.Length > 160 ? e.Message[..160] : e.Message)})."); }
+            catch (HataMesaji e)
+            {
+                if (e.Message == UcretsizKapaliMesaj) ucretsizKapali = true;
+                hatalar.Add(e.Message);
+                log($"   {ad} okuyamadı ({Kisa(e.Message, 160)}).");
+            }
+            catch (Exception e) when (!t.IsCancellationRequested)
+            {
+                hatalar.Add($"{ad}: {e.GetType().Name}");
+                log($"   {ad} okuyamadı ({e.GetType().Name}: {e.Message}).");
+            }
         }
         if (anahtarHatasi != null && hatalar.Count == 1) throw anahtarHatasi;
-        throw new HataMesaji("Yapay zekâ okuyamadı: " + string.Join(" | ", hatalar.Select(h => h.Length > 120 ? h[..120] : h)));
+        // Tek sağlayıcı ücretsiz kullanımı kapalı Gemini anahtarıysa: ayarlar açılsın, yeni anahtar girilsin
+        if (ucretsizKapali && adimlar.Count == 1) throw new AnahtarHatasi(UcretsizKapaliMesaj);
+        throw new HataMesaji("Yapay zekâ okuyamadı: " + string.Join(" | ", hatalar.Select(h => Kisa(h, 120))));
     }
 
     static async Task<string> Sor(IList<string> grup, Saglayici s, string istem, Action<string> log, CancellationToken t)
@@ -738,7 +840,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         }
         Action<string> sessiz = _ => { };
         var sira = new List<Func<Task<int>>>();
-        if (!string.IsNullOrWhiteSpace(s.GroqAnahtar)) sira.Add(async () => Coz(await Groq(dosyalar, s.GroqAnahtar, istem, sessiz, t, jsonMod: true, maksCikti: 200)));
+        if (!string.IsNullOrWhiteSpace(s.GroqAnahtar)) sira.Add(async () => Coz(await Groq(dosyalar, s.GroqAnahtar, istem, sessiz, t, jsonMod: true, maksCikti: 200, resimBoyu: 512)));
         if (!string.IsNullOrWhiteSpace(s.GeminiAnahtar)) sira.Add(async () => Coz(await Gemini(dosyalar, s.GeminiAnahtar, s.Model, istem, sessiz, t, jsonMod: true, resimBoyu: 512)));
         if (!string.IsNullOrWhiteSpace(s.MistralAnahtar)) sira.Add(async () => Coz(await Mistral(dosyalar, s.MistralAnahtar, istem, sessiz, t, jsonMod: true, resimBoyu: 512)));
         foreach (var f in sira)
@@ -906,6 +1008,61 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         return new Brosur(string.Join("\n", cikti), kirp, Dizi("farklar"));
     }
 
+    internal const int GroqListeSiniri = 3000;
+
+    /// <summary>Listeyi satır sınırında en fazla n karaktere kısaltır.</summary>
+    internal static string ListeKisalt(string liste, int n)
+    {
+        liste ??= "";
+        if (liste.Length <= n) return liste;
+        var k = liste[..n];
+        var i = k.LastIndexOf('\n');
+        return (i > n / 2 ? k[..i] : k).TrimEnd();
+    }
+
+    /// <summary>Sayfa sayfa gelen broşür JSON'larını birleştirir: aynı kategori|tip|ad tek ürün (boş fiyat/porsiyon
+    /// sonrakinden doldurulur), ödeme yöntemleri tekrarsız, resim kutuları atılır.</summary>
+    internal static JsonObject BrosurBirlestir(IEnumerable<JsonNode> sayfalar, bool farklarKoru = false)
+    {
+        var urunler = new JsonArray();
+        var odeme = new JsonArray();
+        var farklar = new JsonArray();
+        var gorulen = new Dictionary<string, JsonObject>();
+        var odemeGorulen = new HashSet<string>();
+        static string Yazi(JsonNode n) => n is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : "";
+        foreach (var sayfa in sayfalar)
+        {
+            if (sayfa is not JsonObject v) continue;
+            if (v["urunler"] is JsonArray us)
+                foreach (var u in us)
+                {
+                    if (u is not JsonObject uo) continue;
+                    var ad = Metin.Norm(Yazi(uo["ad"]));
+                    if (ad.Length == 0) continue;
+                    var anahtar = Metin.Norm(Yazi(uo["kategori"])) + "|" + Metin.Norm(Yazi(uo["tip"])) + "|" + ad;
+                    if (gorulen.TryGetValue(anahtar, out var eski))
+                    {
+                        if (!Dolu(eski["fiyat"]) && Dolu(uo["fiyat"])) eski["fiyat"] = uo["fiyat"].DeepClone();
+                        if (!Dolu(eski["porsiyonlar"]) && Dolu(uo["porsiyonlar"])) eski["porsiyonlar"] = uo["porsiyonlar"].DeepClone();
+                        continue;
+                    }
+                    var yeni = (JsonObject)uo.DeepClone();
+                    yeni["resim"] = null;
+                    gorulen[anahtar] = yeni;
+                    urunler.Add(yeni);
+                }
+            if (v["odeme"] is JsonArray od)
+                foreach (var x in od)
+                {
+                    var y = x == null ? "" : Py.Strip(PyStr(x));
+                    if (y.Length > 0 && odemeGorulen.Add(Metin.Norm(y))) odeme.Add(y);
+                }
+            if (farklarKoru && v["farklar"] is JsonArray fk)
+                foreach (var x in fk) if (x != null) farklar.Add(x.DeepClone());
+        }
+        return new JsonObject { ["urunler"] = urunler, ["odeme"] = odeme, ["farklar"] = farklar };
+    }
+
     public static async Task<Brosur> BrosurOku(IList<string> dosyalar, string listeMetni, Saglayici s, Action<string> log, CancellationToken t)
     {
         var liste = Py.Strip(listeMetni ?? "");
@@ -923,28 +1080,33 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
             async () =>
             {
                 log("   (Groq ile broşür fotoğrafları kesilmez, resimler internetten bulunur)");
-                var birlesik = new JsonObject { ["urunler"] = new JsonArray(), ["odeme"] = new JsonArray(), ["farklar"] = new JsonArray() };
-                var gorulen = new HashSet<string>();
+                // Ücretsiz Groq dakikada 8000 jeton: liste notu kısa tutulur ki her sayfanın JSON'una yer kalsın.
+                // Listede olup sonuçta olmayanlar sonra yerelde (ListeEksikKontrol) bulunur.
+                var kisa = ListeKisalt(liste, GroqListeSiniri);
+                var groqNotu = kisa.Length > 0
+                    ? "\nAyrıca müşterinin YAZILI LİSTESİ aşağıda; fiyatlarda bunu esas al:\n-----\n" + kisa + "\n-----"
+                    : "";
                 var sayfalar = Resim.PdfleriAc(ilk6);
+                var cevaplar = new List<JsonNode>();
+                Exception sonHata = null;
                 for (int i = 0; i < sayfalar.Count; i++)
                 {
-                    var grup = new List<string> { sayfalar[i] };
-                    var ist = BirlesikPrompt.Replace("{n}", grup.Count.ToString()).Replace("{liste_notu}", listeNotu);
-                    if (JsonCoz(await Groq(grup, s.GroqAnahtar, ist, log, t, jsonMod: true)) is not JsonObject v) continue;
-                    if (v["urunler"] is JsonArray us)
-                        foreach (var u in us.ToList())
-                        {
-                            if (u is not JsonObject uo) continue;
-                            var anahtar = Metin.Norm(uo["ad"] is JsonValue av && av.GetValueKind() == JsonValueKind.String ? av.GetValue<string>() : "");
-                            if (anahtar.Length == 0 || !gorulen.Add(anahtar)) continue;
-                            us.Remove(uo);
-                            uo["resim"] = null;
-                            ((JsonArray)birlesik["urunler"]).Add(uo);
-                        }
-                    foreach (var k in new[] { "odeme", "farklar" })
-                        if (v[k] is JsonArray d)
-                            foreach (var x in d.ToList()) { d.Remove(x); ((JsonArray)birlesik[k]).Add(x); }
+                    if (sayfalar.Count > 1) log($"   Groq: sayfa {i + 1}/{sayfalar.Count}");
+                    var ist = BirlesikPrompt.Replace("{n}", "1").Replace("{liste_notu}", groqNotu);
+                    try { cevaplar.Add(JsonCoz(await Groq(new[] { sayfalar[i] }, s.GroqAnahtar, ist, log, t, jsonMod: true))); }
+                    catch (OperationCanceledException) when (t.IsCancellationRequested) { throw; }
+                    catch (AnahtarHatasi) { throw; }
+                    catch (Exception e)
+                    {
+                        sonHata = e;
+                        log($"   Groq sayfa {i + 1} okunamadı ({(e is HataMesaji ? e.Message : e.GetType().Name + ": " + e.Message)}), sonraki sayfaya geçiliyor.");
+                    }
                 }
+                // Model farkları sayfa sayfa yazınca bütün listeyle kıyaslayıp yanlış "sadece listede" notları üretir:
+                // yalnızca tek sayfa + kısaltılmamış listede modelin farkları alınır.
+                var birlesik = BrosurBirlestir(cevaplar, farklarKoru: sayfalar.Count == 1 && kisa.Length == liste.Length);
+                if (((JsonArray)birlesik["urunler"]).Count == 0)
+                    throw sonHata as HataMesaji ?? new HataMesaji("Groq broşürden ürün çıkaramadı" + (sonHata != null ? $" ({sonHata.GetType().Name})" : ""));
                 return BrosurJsonMetne(birlesik, ilk6) with { Kirpmalar = new() };
             },
             async () =>

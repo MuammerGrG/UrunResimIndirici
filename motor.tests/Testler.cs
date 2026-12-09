@@ -557,3 +557,226 @@ public class PdfTestleri
         Directory.Delete(tmp, true);
     }
 }
+
+public class GroqTestleri
+{
+    [Theory]
+    [InlineData(1000, 6000, 6000)]
+    [InlineData(5000, 6000, 2700)]
+    [InlineData(7500, 6000, 512)]
+    [InlineData(3500, 200, 200)]   // ResimSec: maksCikti 512'den küçük → eskiden Math.Clamp patlıyordu
+    [InlineData(7600, 200, 200)]
+    public void CiktiHesabi(int girdi, int maks, int beklenen) => Assert.Equal(beklenen, Yapay.GroqCikti(girdi, maks));
+
+    [Fact]
+    public void JetonVeSure()
+    {
+        Assert.Equal(4, Yapay.JetonTahmini("çiğköfte"));
+        Assert.Equal(7.66, Yapay.GroqSure("7.66s").Value, 3);
+        Assert.Equal(179.5, Yapay.GroqSure("2m59.5s").Value, 3);
+        Assert.Equal(0.12, Yapay.GroqSure("120ms").Value, 3);
+        Assert.Equal(12, Yapay.GroqSure("12").Value, 3);
+        Assert.Null(Yapay.GroqSure(""));
+        Assert.True(Yapay.GroqGunlukMu("Rate limit reached ... tokens per day (TPD): Limit 500000", 10));
+        Assert.True(Yapay.GroqGunlukMu("tokens per minute", 300));
+        Assert.False(Yapay.GroqGunlukMu("Rate limit reached ... tokens per minute (TPM): Limit 8000", 7));
+    }
+
+    [Fact]
+    public void Hizlandirma()
+    {
+        var simdi = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var gecmis = new List<(DateTime, int)> { (simdi.AddSeconds(-50), 4000), (simdi.AddSeconds(-20), 3000) };
+        Assert.Equal(TimeSpan.Zero, Yapay.GroqBekleme(gecmis, simdi, 800));
+        Assert.Equal(TimeSpan.FromSeconds(10), Yapay.GroqBekleme(gecmis, simdi, 2000));   // ilki düşünce sığar
+        Assert.Equal(TimeSpan.FromSeconds(40), Yapay.GroqBekleme(gecmis, simdi, 6000));   // ikisi de düşmeli
+        Assert.Equal(TimeSpan.Zero, Yapay.GroqBekleme(new List<(DateTime, int)> { (simdi.AddSeconds(-61), 7800) }, simdi, 7800));
+        var cok = Enumerable.Range(0, 30).Select(i => (simdi.AddSeconds(-59 + i), 1)).ToList();
+        Assert.Equal(TimeSpan.FromSeconds(1), Yapay.GroqBekleme(cok, simdi, 1));        // dakikada 30 istek
+    }
+
+    [Fact]
+    public void SayfaBirlestirme()
+    {
+        var s1 = JsonNode.Parse("""
+            {"urunler":[{"kategori":"Dönerler","tip":"Sadece Yemek","ad":"Tavuk Döner","fiyat":0,"porsiyonlar":[],"resim":{"sayfa":1,"kutu":[1,2,3,4]}},
+                        {"kategori":"İçecekler","tip":"Sadece Yemek","ad":"Ayran","fiyat":20}],
+             "odeme":["Ticket","Sodexo"],"farklar":["Ayran sadece listede"]}
+            """);
+        var s2 = JsonNode.Parse("""
+            {"urunler":[{"kategori":"DÖNERLER","tip":"Sadece Yemek","ad":"tavuk döner","fiyat":150,"porsiyonlar":[{"ad":"Duble","fiyat":220}]},
+                        {"kategori":"Menüler","tip":"Menü","ad":"Tavuk Döner","fiyat":200}],
+             "odeme":["ticket","Multinet"],"farklar":["Kola sadece listede"]}
+            """);
+        var b = Yapay.BrosurBirlestir(new[] { s1, s2 });
+        var u = b["urunler"].AsArray();
+        Assert.Equal(3, u.Count);
+        Assert.Equal(150, u[0]["fiyat"].GetValue<double>());
+        Assert.Single(u[0]["porsiyonlar"].AsArray());
+        Assert.Null(u[0]["resim"]);
+        Assert.Equal(new[] { "Ticket", "Sodexo", "Multinet" }, b["odeme"].AsArray().Select(x => x.GetValue<string>()).ToArray());
+        Assert.Empty(b["farklar"].AsArray());
+        Assert.Single(Yapay.BrosurBirlestir(new[] { s1 }, farklarKoru: true)["farklar"].AsArray());
+        Assert.Equal("aaaa\nbb", Yapay.ListeKisalt("aaaa\nbb\ncccccc", 9));
+    }
+}
+
+public class PdfSinirTestleri
+{
+    static string Pdf(string klasor, string ad, int sayfa)
+    {
+        var yol = Path.Combine(klasor, ad);
+        using var akis = File.Create(yol);
+        using var belge = SkiaSharp.SKDocument.CreatePdf(akis);
+        for (int i = 0; i < sayfa; i++) { belge.BeginPage(300, 300).Clear(SkiaSharp.SKColors.White); belge.EndPage(); }
+        belge.Close();
+        return yol;
+    }
+
+    [Fact]
+    public void ToplamSayfaSiniri()
+    {
+        var tmp = Fx.GeciciKlasor();
+        try
+        {
+            var s = Resim.PdfleriAc(new[] { Pdf(tmp, "a.pdf", 4), "x.jpg", Pdf(tmp, "b.pdf", 4), Pdf(tmp, "c.pdf", 2) }, 6);
+            Assert.Equal(7, s.Count);                         // 6 PDF sayfası + resim
+            Assert.Equal(6, s.Count(x => x.EndsWith(".jpg") && x != "x.jpg"));
+            Assert.Contains("x.jpg", s);
+        }
+        finally { try { Directory.Delete(tmp, true); } catch { } }
+    }
+
+    [Fact]
+    public void EskiGeciciKlasorlerSilinir()
+    {
+        var eski = Path.Combine(Path.GetTempPath(), "menu_pdf_testeski" + Guid.NewGuid().ToString("N")[..6]);
+        var yeni = Path.Combine(Path.GetTempPath(), "menu_pdf_testyeni" + Guid.NewGuid().ToString("N")[..6]);
+        Directory.CreateDirectory(eski);
+        Directory.CreateDirectory(yeni);
+        Directory.SetLastWriteTimeUtc(eski, DateTime.UtcNow.AddDays(-2));
+        Resim.EskiPdfKlasorleriniSil();
+        Assert.False(Directory.Exists(eski));
+        Assert.True(Directory.Exists(yeni));
+        Directory.Delete(yeni, true);
+    }
+}
+
+/// <summary>Pro veritabanı güvenliği: sadece yapı + sahte verili test_pro.db kullanılır.</summary>
+public class ProGuvenlikTestleri
+{
+    static string Sema(string db)
+    {
+        using var c = new SqliteConnection($"Data Source={db};Pooling=False;Mode=ReadOnly");
+        c.Open();
+        using var k = c.CreateCommand();
+        k.CommandText = "SELECT type, name, tbl_name, COALESCE(sql,'') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name";
+        using var r = k.ExecuteReader();
+        var sb = new StringBuilder();
+        while (r.Read()) sb.Append(r.GetString(0)).Append('|').Append(r.GetString(1)).Append('|').Append(r.GetString(2)).Append('|').Append(r.GetString(3)).Append('\n');
+        return sb.ToString();
+    }
+
+    static string Pragma(string db, string pragma)
+    {
+        using var c = new SqliteConnection($"Data Source={db};Pooling=False");
+        c.Open();
+        using var k = c.CreateCommand();
+        k.CommandText = "PRAGMA " + pragma;
+        using var r = k.ExecuteReader();
+        var l = new List<string>();
+        while (r.Read()) l.Add(Convert.ToString(r.GetValue(0), CultureInfo.InvariantCulture));
+        return string.Join(";", l);
+    }
+
+    static void WalYap(string db)
+    {
+        using var c = new SqliteConnection($"Data Source={db};Pooling=False");
+        c.Open();
+        using var k = c.CreateCommand();
+        k.CommandText = "PRAGMA journal_mode=WAL";
+        k.ExecuteNonQuery();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DbOlusturBozmaz(bool wal)
+    {
+        var tmp = Fx.GeciciKlasor();
+        try
+        {
+            var sablon = Path.Combine(tmp, "sablon.db");
+            File.Copy(Fx.Yol("test_pro.db"), sablon);
+            if (wal) WalYap(sablon);
+            SqliteConnection.ClearAllPools();
+            Directory.CreateDirectory(Path.Combine(tmp, "lib"));
+            var once = Sema(sablon);
+            var oncekiBayt = File.ReadAllBytes(sablon);
+            var k = Metin.ListeyiAyristir("# Dönerler\nTavuk Döner | tavuk döner | 150\n# İçecekler\nAyran | ayran | 20");
+            var r = Pro.DbOlustur(sablon, k, Path.Combine(tmp, "lib"), Path.Combine(tmp, "out"), kullanici: "kasa");
+            Assert.Equal("ok", Pragma(r.DbYolu, "integrity_check"));
+            Assert.Equal("", Pragma(r.DbYolu, "foreign_key_check"));
+            Assert.Equal(once, Sema(r.DbYolu));
+            Assert.Equal(wal ? "wal" : "delete", Pragma(r.DbYolu, "journal_mode"));
+            Assert.Equal(oncekiBayt, File.ReadAllBytes(sablon));      // şablona dokunulmadı
+            SqliteConnection.ClearAllPools();
+            Assert.Throws<HataMesaji>(() => Pro.DbOlustur(r.DbYolu, k, Path.Combine(tmp, "lib"), Path.Combine(tmp, "out"), kullanici: "kasa"));
+        }
+        finally { SqliteConnection.ClearAllPools(); try { Directory.Delete(tmp, true); } catch { } }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DemoTemizleYedekVeButunluk(bool wal)
+    {
+        var tmp = Fx.GeciciKlasor();
+        try
+        {
+            var db = Path.Combine(tmp, "siparismatik.db");
+            File.Copy(Fx.Yol("test_pro.db"), db);
+            if (wal) WalYap(db);
+            SqliteConnection.ClearAllPools();
+            var once = Sema(db);
+            string yedek = null;
+            for (int i = 0; i < 5; i++) yedek = Pro.DemoTemizleDosya(db, _ => { });
+            Assert.Equal("ok", Pragma(db, "integrity_check"));
+            Assert.Equal(once, Sema(db));
+            Assert.Equal(wal ? "wal" : "delete", Pragma(db, "journal_mode"));   // journal_mode değişmedi
+            Assert.Equal("ok", Pragma(yedek, "integrity_check"));
+            Assert.Matches(@"siparismatik\.db\.yedek-\d{8}-\d{6}$", yedek);
+            Assert.Equal(tmp, Path.GetDirectoryName(yedek));                   // yedek veritabanının yanında
+            var yedekler = Directory.GetFiles(tmp, "siparismatik.db.yedek-*").Where(f => !f.EndsWith("-wal") && !f.EndsWith("-shm")).ToList();
+            Assert.Equal(Pro.YedekSayisi, yedekler.Count);                      // KVKK: en fazla son 3 yedek
+            Assert.Contains(yedek, yedekler);
+        }
+        finally { SqliteConnection.ClearAllPools(); try { Directory.Delete(tmp, true); } catch { } }
+    }
+
+    [Fact]
+    public void KilitliIseDokunmaz()
+    {
+        var tmp = Fx.GeciciKlasor();
+        try
+        {
+            var db = Path.Combine(tmp, "siparismatik.db");
+            File.Copy(Fx.Yol("test_pro.db"), db);
+            var once = File.ReadAllBytes(db);
+            using (var pos = new SqliteConnection($"Data Source={db};Pooling=False"))
+            {
+                pos.Open();
+                using var k = pos.CreateCommand();
+                k.CommandText = "BEGIN EXCLUSIVE";
+                k.ExecuteNonQuery();
+                var h = Assert.Throws<HataMesaji>(() => Pro.DemoTemizleDosya(db, _ => { }));
+                Assert.Contains("kapat", h.Message);
+                k.CommandText = "ROLLBACK";
+                k.ExecuteNonQuery();
+            }
+            SqliteConnection.ClearAllPools();
+            Assert.Equal(once, File.ReadAllBytes(db));
+        }
+        finally { SqliteConnection.ClearAllPools(); try { Directory.Delete(tmp, true); } catch { } }
+    }
+}

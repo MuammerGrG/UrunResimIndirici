@@ -241,13 +241,19 @@ public static class Resim
         return true;
     }
 
-    /// <summary>PDF'lerin sayfalarını JPEG'e çevirir (PDF okuyamayan Groq / Mistral / Ollama için); resimler aynen kalır.</summary>
+    /// <summary>PDF'lerin sayfalarını JPEG'e çevirir (PDF okuyamayan Groq / Mistral / Ollama için); resimler aynen kalır.
+    /// <paramref name="maksSayfa"/> TÜM PDF'lerin toplam sayfa sınırıdır.</summary>
     public static List<string> PdfleriAc(IEnumerable<string> dosyalar, int maksSayfa = 6)
     {
+        var liste = dosyalar.ToList();
         var sonuc = new List<string>();
-        foreach (var d in dosyalar)
+        if (!liste.Any(d => d.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))) return liste;
+        EskiPdfKlasorleriniSil();
+        int toplam = 0;
+        foreach (var d in liste)
         {
             if (!d.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) { sonuc.Add(d); continue; }
+            if (toplam >= maksSayfa) continue;
             var klasor = Path.Combine(Path.GetTempPath(), "menu_pdf_" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(klasor);
             int n = 0;
@@ -259,10 +265,11 @@ public static class Resim
                 {
                     using (sayfa)
                     {
-                        if (n >= maksSayfa) break;
+                        if (toplam >= maksSayfa) break;
                         var yol = Path.Combine(klasor, $"sayfa{++n}.jpg");
                         File.WriteAllBytes(yol, Jpeg(sayfa, 88));
                         sonuc.Add(yol);
+                        toplam++;
                     }
                 }
             }
@@ -273,6 +280,24 @@ public static class Resim
             if (n == 0) throw new HataMesaji($"PDF'de sayfa yok: {Path.GetFileName(d)}");
         }
         return sonuc;
+    }
+
+    /// <summary>%TEMP%\menu_pdf_* klasörlerinden 1 günden eski olanları siler.</summary>
+    internal static int EskiPdfKlasorleriniSil(TimeSpan? yas = null)
+    {
+        int silinen = 0;
+        var sinir = DateTime.UtcNow - (yas ?? TimeSpan.FromDays(1));
+        try
+        {
+            foreach (var k in Directory.GetDirectories(Path.GetTempPath(), "menu_pdf_*"))
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(k) < sinir) { Directory.Delete(k, true); silinen++; }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return silinen;
     }
 
     /// <summary>Yapay zekâya gönderilecek dosya: resimler küçültülüp JPEG, PDF olduğu gibi.</summary>

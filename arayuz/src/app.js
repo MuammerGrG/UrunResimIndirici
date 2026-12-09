@@ -53,11 +53,27 @@ function log(m) {
 }
 
 // ------------------------------------------------------------------ motor
+// Motor cevapları log olaylarıyla aynı kanaldan ({olay:'cevap', id, ...}) gelir; bekleyenler id ile çözülür.
+const bekleyenCevaplar = new Map();
+function cevapBekle(id) {
+  return new Promise((coz) => bekleyenCevaplar.set(id, coz));
+}
+
 async function motor(komut, arg = {}, { ad, sessiz } = {}) {
   const id = await api.motor.yeniId();
   if (ad) mesgulBasla(id, ad);
   try {
-    const r = await api.motor.istek(komut, arg, id);
+    const bekle = cevapBekle(id);
+    let r;
+    try {
+      const alindi = await api.motor.istek(komut, arg, id);
+      // Eski biçim (doğrudan cevap) gelirse onu kullan
+      r = alindi && 'tamam' in alindi ? alindi : await bekle;
+    } catch (e) {
+      r = { tamam: false, hata: String(e?.message || e), kod: 'motor' };
+    } finally {
+      if (r) bekleyenCevaplar.delete(id);
+    }
     if (!r.tamam) {
       const h = new Error(r.hata || 'Bilinmeyen hata');
       h.kod = r.kod;
@@ -68,7 +84,7 @@ async function motor(komut, arg = {}, { ad, sessiz } = {}) {
     if (!sessiz) {
       if (e.kod === 'iptal') log('Durduruldu.');
       else log('HATA: ' + e.message);
-      if (e.kod === 'anahtar') ayarlariAc('Menü okumak için geçerli bir Gemini anahtarı gerekiyor.');
+      if (e.kod === 'anahtar') ayarlariAc(e.message || 'Menü okumak için geçerli bir Gemini anahtarı gerekiyor.');
     }
     throw e;
   } finally {
@@ -92,7 +108,10 @@ function mesgulBitir(id) {
 }
 
 api.motor.olay((o) => {
-  if (o.olay === 'log') log(o.metin);
+  if (o.olay === 'cevap') {
+    const coz = bekleyenCevaplar.get(o.id);
+    if (coz) { bekleyenCevaplar.delete(o.id); coz(o); }
+  } else if (o.olay === 'log') log(o.metin);
   else if (o.olay === 'metin') { $('#metin').value = o.metin; listeyiYenile(); }
   else if (o.olay === 'urun') urunOlayi(o);
 });
