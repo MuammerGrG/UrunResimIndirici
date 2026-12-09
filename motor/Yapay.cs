@@ -722,7 +722,7 @@ SADECE şu JSON'u döndür:
     {
         JsonNode d;
         try { d = JsonNode.Parse(ham); } catch (JsonException) { throw new HataMesaji("NVIDIA cevabı okunamadı"); }
-        var ct = d?["choices"]?[0]?["message"]?["content"];
+        var ct = d?["choices"] is JsonArray ch && ch.Count > 0 ? ch[0]?["message"]?["content"] : null;
         string metin = ct switch
         {
             JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
