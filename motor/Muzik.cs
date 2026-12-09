@@ -112,7 +112,7 @@ public static class Muzik
     {
         var a = Regex.Replace(s ?? "", @"[\\/:*?""<>|\x00-\x1f]", " ");
         a = Regex.Replace(a, @"\s+", " ").Trim().Trim('.', ' ');
-        if (a.Length > 120) a = a[..120].Trim();
+        if (a.Length > 120) a = a[..120].Trim().TrimEnd('.', ' ');
         return a.Length > 0 ? a : "adsiz";
     }
 

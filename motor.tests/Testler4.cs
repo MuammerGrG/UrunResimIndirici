@@ -277,7 +277,7 @@ public class TemizlikKorumaTestleri
         finally { try { Directory.Delete(kok, true); } catch { } }
     }
 
-    [Fact(Skip = "HATA: Temizlik.Korunan Urun_Resimleri adını tanımıyor; temizlik_tara'ya 'cikti' (kütüphane yolu) boş/eski giderse Firmalar altındaki Urun_Resimleri\\liste.txt silinecekler listesine giriyor")]
+    [Fact]
     public async Task KutuphaneYoluVerilmeseDeUrunResimleriListelenmez()
     {
         var kok = Fx.GeciciKlasor();
@@ -346,7 +346,7 @@ public class MuzikYardimciTestleri
         Assert.Equal(120, a.Length);
     }
 
-    [Fact(Skip = "HATA: Muzik.GuvenliAd 120 karaktere kısalttıktan sonra yalnızca boşlukları kırpıyor; sonda '.' kalabiliyor (Windows sondaki noktayı siler, dosya adı uyuşmaz)")]
+    [Fact]
     public void KisalanAdNoktaylaBitmez()
     {
         var a = Muzik.GuvenliAd(new string('x', 119) + ". devam");

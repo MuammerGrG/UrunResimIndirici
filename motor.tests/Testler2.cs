@@ -426,7 +426,7 @@ public class SqlCiktiTestleri
         finally { Directory.Delete(tmp, true); }
     }
 
-    [Fact(Skip = "HATA: Sql.SqlOlustur (Sql.cs:454) AUTO_INCREMENT regex'i tembel .*? ile tablo sınırını aşıyor; kendi AUTO_INCREMENT'i olmayan tbl_uruncarpan sonraki tablonun değerini (77) ezip 4 yapıyor")]
+    [Fact]
     public void SonrakiTablonunAutoIncrementiBozulmaz()
     {
         // tbl_uruncarpan'ın AUTO_INCREMENT'i yok; ardından gelen tablonun değeri değişmemeli
