@@ -266,6 +266,19 @@ public static class Veritabani
         File.Move(y + ".yeni", y, true);
     }
 
+    /// <summary>Dış bir araçla (HeidiSQL, DBeaver, pgAdmin, psql) bağlanmak için bilgiler. Parola yalnızca
+    /// bu Windows kullanıcısının DPAPI'siyle çözülebilir; günlüğe yazılmaz.</summary>
+    public static JsonObject BaglantiBilgisi()
+    {
+        if (Durum != "calisiyor" || Port is null) throw new HataMesaji("Veritabanı çalışmıyor; önce Ayarlar → Veritabanı'ndan başlat.");
+        var parola = ParolaOku() ?? throw new HataMesaji("Veritabanı parolası okunamadı (başka Windows kullanıcısı?).");
+        return new JsonObject
+        {
+            ["sunucu"] = "127.0.0.1", ["port"] = Port, ["kullanici"] = Kullanici, ["veritabani"] = VeritabaniAdi,
+            ["parola"] = parola, ["psql"] = Bin("psql"),
+        };
+    }
+
     static string ParolaOku()
     {
         try

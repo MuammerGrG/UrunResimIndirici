@@ -524,6 +524,13 @@ public static class Komutlar
             case "vt_durum":
                 return Veritabani.DurumJson();
 
+            case "vt_bilgi":
+            {
+                var b = Veritabani.BaglantiBilgisi();
+                c.Log("Veritabanı bağlantı bilgileri gösterildi (parola günlüğe yazılmadı).");
+                return b;
+            }
+
             case "vt_yeniden":
                 return await Veritabani.Yeniden();
 
