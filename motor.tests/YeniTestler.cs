@@ -70,6 +70,7 @@ public class AlakaTestleri
     }
 }
 
+[Collection("Statik")]
 public class TemizlikTestleri
 {
     static string GeciciKlasor()

@@ -37,6 +37,9 @@ public static class Komutlar
     static List<string> L(JsonObject a, string k) =>
         a[k] is JsonArray d ? d.Where(x => x != null).Select(x => x.GetValue<string>()).ToList() : new List<string>();
 
+    /// <summary>Arayüzün gönderdiği canlı (Pro db) ve kaynak (müşteri SQL yedekleri) yollarını Temizlik'e bildirir.</summary>
+    static void KorunanlariAyarla(JsonObject a) => Temizlik.CanliYollariAyarla(L(a, "canli"), L(a, "kaynak"));
+
     static JsonNode Sayi(double? d) => d.HasValue ? JsonValue.Create(d.Value) : null;
 
     public static JsonArray KategoriJson(List<Kategori> k, string resimKok = null, Dictionary<string, string> gercek = null) =>
@@ -337,9 +340,24 @@ public static class Komutlar
                 double fiyat = D(a, "fiyat", 1), kdv = D(a, "kdv", 10);
                 int seviye = I(a, "seviye", 1);
                 c.Log($"Firma: {S(a, "firma", "Firmasiz")}");
+                // KVKK: teslim çıktısı düz yazılır; uygulamanın firma arşivindeki kopyası şifrelenir (arsiv = Firmalar\<firma>)
+                var arsiv = S(a, "arsiv"); var firmalarKok = S(a, "firmalar");
+                var hedefYol = S(a, "hedef");
+                if (arsiv.Length > 0 && firmalarKok.Length > 0 && hedefYol.Length > 0 && Temizlik.AltindaMi(hedefYol, firmalarKok))
+                    throw new HataMesaji("Teslim klasörü, şifreli firma arşivinin (Firmalar) içinde olamaz. Ayarlar → Teslim klasörü'nden başka bir klasör seç.");
+                void Arsivle(string dosya)
+                {
+                    if (arsiv.Length == 0 || !File.Exists(dosya)) return;
+                    Arsiv.Sakla(arsiv, dosya);
+                    c.Log($"Arşiv kopyası şifrelendi (KVKK): {Path.GetFileName(arsiv)}\\{Path.GetFileName(dosya)}{Arsiv.Uzanti}");
+                }
+                // Kaynak arşivdeki şifreli dosyaysa (.enc) firma klasöründe geçici olarak çözülür, iş bitince silinir
+                using var kaynak = Arsiv.Hazirla(komut == "pro" ? S(a, "db") : S(a, "dump"));
+                if (kaynak.Cozuldu) c.Log("Şifreli arşivdeki kaynak geçici olarak çözüldü.");
                 if (komut == "satis")
                 {
-                    var r = Satis.Olustur(S(a, "dump"), k, resimKok, S(a, "hedef"), fiyat, seviye, c.Log, gercek, c.T);
+                    var r = Satis.Olustur(kaynak.Yol, k, resimKok, hedefYol, fiyat, seviye, c.Log, gercek, c.T);
+                    Arsivle(hedefYol);
                     return new JsonObject
                     {
                         ["kategori"] = r.Kategori, ["urun"] = r.Urun, ["hedef"] = S(a, "hedef"),
@@ -361,7 +379,8 @@ public static class Komutlar
                             }
                             else elle[tablo] = vo.ToDictionary(x => x.Key, x => x.Value?.ToString());
                         }
-                    var r = Sql.SqlOlustur(S(a, "dump"), k, resimKok, S(a, "hedef"), fiyat, kdv, seviye, elle, c.Log, gercek, odeme, sabit, c.T);
+                    var r = Sql.SqlOlustur(kaynak.Yol, k, resimKok, hedefYol, fiyat, kdv, seviye, elle, c.Log, gercek, odeme, sabit, c.T);
+                    Arsivle(hedefYol);
                     return new JsonObject
                     {
                         ["kategori"] = r.Kategori, ["urun"] = r.Urun, ["hedef"] = S(a, "hedef"),
@@ -370,8 +389,9 @@ public static class Komutlar
                 }
                 else
                 {
-                    var r = Pro.DbOlustur(S(a, "db"), k, resimKok, S(a, "hedef"), fiyat, kdv, seviye, c.Log, gercek, odeme,
+                    var r = Pro.DbOlustur(kaynak.Yol, k, resimKok, hedefYol, fiyat, kdv, seviye, c.Log, gercek, odeme,
                         S(a, "kullanici"), S(a, "opsiyonlar", Pro.OpsiyonVarsayilan), B(a, "icecekOpsiyon"), B(a, "demoTemizle", true), c.T);
+                    Arsivle(r.DbYolu);
                     return new JsonObject
                     {
                         ["kategori"] = r.Kategori, ["urun"] = r.Urun, ["hedef"] = r.DbYolu, ["resimKlasoru"] = r.ResimKlasoru,
@@ -384,11 +404,15 @@ public static class Komutlar
                 return new JsonObject { ["yedek"] = Pro.DemoTemizleDosya(S(a, "db"), c.Log) };
 
             case "firma_adi":
+            {
+                using var pro = Arsiv.Hazirla(S(a, "pro"));
+                using var sql = Arsiv.Hazirla(S(a, "sql"));
                 return new JsonObject
                 {
-                    ["ad"] = S(a, "pro").Length > 0 && File.Exists(S(a, "pro")) ? Pro.FirmaAdi(S(a, "pro"))
-                        : S(a, "sql").Length > 0 && File.Exists(S(a, "sql")) ? Sql.FirmaAdiBul(S(a, "sql")) : "",
+                    ["ad"] = pro.Yol?.Length > 0 && File.Exists(pro.Yol) ? Pro.FirmaAdi(pro.Yol)
+                        : sql.Yol?.Length > 0 && File.Exists(sql.Yol) ? Sql.FirmaAdiBul(sql.Yol) : "",
                 };
+            }
 
             case "excel_oku":
             {
@@ -442,6 +466,7 @@ public static class Komutlar
             // ---------------------------------------------------------- önceki firmadan kalanlar
             case "temizlik_tara":
             {
+                KorunanlariAyarla(a);
                 var liste = Temizlik.Tara(S(a, "firmalar"), S(a, "cikti"), S(a, "gecici"));
                 return new JsonObject
                 {
@@ -455,6 +480,7 @@ public static class Komutlar
 
             case "temizlik_yap":
             {
+                KorunanlariAyarla(a);
                 var r = Temizlik.Yap(L(a, "yollar"), S(a, "firmalar"), S(a, "cikti"), S(a, "gecici"), c.Log);
                 c.Log($"Temizlik: {r.Silinen.Count} öğe {(r.CopKutusu ? "Geri Dönüşüm Kutusu'na gönderildi" : "silindi")}" +
                       (r.Hatali.Count > 0 ? $", {r.Hatali.Count} öğe silinemedi." : "."));
@@ -488,6 +514,87 @@ public static class Komutlar
                 var hedef = S(a, "hedef");
                 if (hedef.Length > 0) await File.WriteAllTextAsync(hedef, metin, new System.Text.UTF8Encoding(true), c.T);
                 return new JsonObject { ["metin"] = metin, ["hedef"] = hedef.Length > 0 ? hedef : null, ["dosya"] = dosya };
+            }
+
+            // ---------------------------------------------------------- KVKK: arşiv, saklama süresi, imha, anonim kopya
+            case "kvkk_durum":
+            {
+                KorunanlariAyarla(a);
+                int gun = Kvkk.GunSiniri(I(a, "gun", Kvkk.VarsayilanGun));
+                return new JsonObject
+                {
+                    ["gun"] = gun, ["kayit"] = Kvkk.KayitYolu,
+                    ["firmalar"] = new JsonArray(Kvkk.Durum(S(a, "firmalar"), gun, DateTime.Now).Select(d => (JsonNode)new JsonObject
+                    {
+                        ["klasor"] = d.Klasor, ["ad"] = d.Ad, ["imha"] = d.ImhaEdildi, ["sonIs"] = d.SonIs.ToString("yyyy-MM-dd HH:mm", Py.CI),
+                        ["kalanGun"] = d.KalanGun, ["sifreli"] = d.Sifreli, ["duz"] = d.Duz,
+                    }).ToArray()),
+                };
+            }
+
+            case "kvkk_otomatik":
+            case "kvkk_suresi_dolanlar":
+            {
+                // Otomatik: açılışta, yalnızca saklama süresi dolmuş (son işi süreden eski) arşivler. Elle: onay kelimesi şart.
+                KorunanlariAyarla(a);
+                var firmalar = S(a, "firmalar");
+                if (firmalar.Length == 0 || !Directory.Exists(firmalar)) return new JsonObject { ["imha"] = new JsonArray(), ["sifrelenen"] = 0 };
+                var elle = komut == "kvkk_suresi_dolanlar";
+                if (elle && S(a, "onay") != Kvkk.OnayKelimesi) throw new HataMesaji("İmha onaylanmadı.");
+                try { Kvkk.KokDenetle(firmalar, S(a, "cikti")); }
+                catch (HataMesaji e) when (!elle) { c.Log("KVKK denetimi atlandı: " + e.Message); return new JsonObject { ["imha"] = new JsonArray(), ["sifrelenen"] = 0 }; }
+                int gun = Kvkk.GunSiniri(I(a, "gun", Kvkk.VarsayilanGun));
+                Kvkk.AdlariTarafsizlastir(firmalar);
+                var kodlar = new JsonArray();
+                foreach (var k in Kvkk.SuresiDolanlar(firmalar, gun, DateTime.Now))
+                {
+                    try { kodlar.Add(Kvkk.FirmaImha(k, firmalar, $"{(elle ? "elle: süresi dolanlar" : "otomatik: açılış")} ({gun} gün saklama)", c.Log).FirmaKodu); }
+                    catch (Exception e) when (e is not OperationCanceledException) { c.Log($"  ✗ Bir firma arşivi imha edilemedi: {(e is HataMesaji ? e.Message : e.GetType().Name)}"); }
+                }
+                if (kodlar.Count > 0) c.Log($"KVKK: saklama süresi ({gun} gün) dolan {kodlar.Count} firmanın kişisel verileri imha edildi.");
+                int sifrelenen = Kvkk.EskiDuzleriSifrele(firmalar, c.Log);
+                if (sifrelenen > 0) c.Log($"KVKK: önceki sürümün firma klasörlerine düz yazdığı {sifrelenen} dosya şifrelendi (düz kopya için Temizlik → Çözüp kaydet).");
+                return new JsonObject { ["imha"] = kodlar, ["sifrelenen"] = sifrelenen };
+            }
+
+            case "kvkk_imha":
+            {
+                KorunanlariAyarla(a);
+                if (S(a, "onay") != Kvkk.OnayKelimesi) throw new HataMesaji("İmha onaylanmadı.");
+                var r = Kvkk.FirmaImha(S(a, "klasor"), S(a, "firmalar"), "elle: firma için hemen imha", c.Log);
+                return new JsonObject { ["kod"] = r.FirmaKodu, ["klasor"] = r.YeniKlasor };
+            }
+
+            case "kvkk_kayit":
+                return new JsonObject { ["yol"] = Kvkk.KayitYolu, ["satirlar"] = new JsonArray(Kvkk.KayitOku().Select(x => (JsonNode)x).ToArray()) };
+
+            case "anonim_kopya":
+            {
+                KorunanlariAyarla(a);
+                var l = Kvkk.AnonimKopya(S(a, "klasor"), S(a, "firmalar"), c.Log);
+                return new JsonObject { ["dosyalar"] = new JsonArray(l.Select(x => (JsonNode)x).ToArray()), ["klasor"] = Path.Combine(S(a, "klasor"), "anonim") };
+            }
+
+            case "arsiv_coz":
+            {
+                // Firmanın şifreli arşiv dosyalarını kullanıcının seçtiği klasöre düz olarak çözer
+                KorunanlariAyarla(a);
+                var klasor = S(a, "klasor"); var hedef = S(a, "hedef");
+                if (!Temizlik.AltindaMi(klasor, S(a, "firmalar")) || !Directory.Exists(klasor)) throw new HataMesaji("Firma arşivi bulunamadı.");
+                if (hedef.Length == 0) throw new HataMesaji("Hedef klasör seçilmedi.");
+                if (Temizlik.AltindaMi(hedef, S(a, "firmalar"))) throw new HataMesaji("Çözülen kopya şifreli arşivin (Firmalar) içine yazılamaz.");
+                var yazilan = new JsonArray();
+                foreach (var f in Directory.GetFiles(klasor, "*" + Arsiv.Uzanti))
+                {
+                    var ad = Path.GetFileName(f)[..^Arsiv.Uzanti.Length];
+                    var y = Path.Combine(hedef, ad);
+                    for (int i = 2; File.Exists(y); i++) y = Path.Combine(hedef, $"{Path.GetFileNameWithoutExtension(ad)} ({i}){Path.GetExtension(ad)}");
+                    Arsiv.CozDosyaya(f, y);
+                    yazilan.Add(y);
+                    c.Log($"  ✓ çözüldü: {y}");
+                }
+                if (yazilan.Count == 0) throw new HataMesaji("Bu firmanın arşivinde şifreli dosya yok.");
+                return new JsonObject { ["dosyalar"] = yazilan };
             }
 
             default:
