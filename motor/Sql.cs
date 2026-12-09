@@ -472,7 +472,7 @@ public static class Sql
         }
         if (cid > 0) log($"Porsiyonlar: {kcid} porsiyon tipi, {cid} ürün porsiyonu yazıldı.");
         foreach (var (tablo, n) in sayac)
-            dump = Regex.Replace(dump, @"(CREATE TABLE\s+`?" + Regex.Escape(tablo) + @"`?\s*\(.*?\n\)[^;]*?AUTO_INCREMENT=)\d+",
+            dump = Regex.Replace(dump, @"(CREATE TABLE\s+`?" + Regex.Escape(tablo) + @"`?\s*\([^;]*?\n\)[^;]*?AUTO_INCREMENT=)\d+",
                 m => m.Groups[1].Value + (n + 1), CII | RegexOptions.Singleline);
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(ciktiYolu)));

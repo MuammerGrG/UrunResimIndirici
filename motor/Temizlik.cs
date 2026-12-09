@@ -74,6 +74,7 @@ public static class Temizlik
         if (ad.Contains(".yedek")) return true;                              // *.db.yedek_…, demo temizliği yedekleri
         var parcalar = Path.GetFullPath(yol).ToLowerInvariant().Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         if (parcalar.Contains("siparismatik-pro")) return true;              // Pro'nun canlı veri klasörü
+        if (parcalar.Contains("urun_resimleri")) return true;                // ortak resim kütüphanesi
         if (ad.EndsWith(".db", StringComparison.Ordinal))
             foreach (var e in CanliEk)
                 if (File.Exists(yol + e)) return true;                       // yanında -wal/-shm varsa açık / canlı olabilir
