@@ -1,0 +1,1 @@
+test=success motor=success kurulum=success deneme=success sha=1396368cb849c6835f1c6871fde66903b2c67b3f
