@@ -289,7 +289,7 @@ dialog::backdrop { background: rgba(20, 23, 28, .45); }
 fieldset { border: 0; border-top: 1px solid var(--cizgi); margin: 0; padding: 12px 0 0; display: grid; gap: 10px; }
 legend { font: 600 15px var(--baslik); padding: 0 8px 0 0; }
 .soru-form { width: min(460px, 90vw); padding: 22px 24px; display: grid; gap: 18px; }
-.soru-form p { white-space: pre-line; }
+.soru-form p { white-space: pre-line; user-select: text; overflow-wrap: anywhere; }
 
 @media (max-width: 1120px) {
   .kaynak-izgara, .liste-izgara, .cikti-izgara { grid-template-columns: 1fr; }

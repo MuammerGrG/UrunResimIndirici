@@ -524,6 +524,20 @@ public static class Komutlar
             case "vt_durum":
                 return Veritabani.DurumJson();
 
+            case "vt_bilgi":
+            {
+                var b = Veritabani.BaglantiBilgisi();
+                c.Log("Veritabanı bağlantı bilgileri gösterildi (parola günlüğe yazılmadı).");
+                return b;
+            }
+
+            case "vt_yonetici":
+            {
+                await Veritabani.YoneticiAyarla(S(a, "kullanici", "root"), S(a, "parola"));
+                c.Log($"Veritabanı yönetici kullanıcısı ayarlandı: {S(a, "kullanici", "root")} (parola saklanmadı, günlüğe yazılmadı).");
+                return new JsonObject { ["kullanici"] = S(a, "kullanici", "root") };
+            }
+
             case "vt_yeniden":
                 return await Veritabani.Yeniden();
 

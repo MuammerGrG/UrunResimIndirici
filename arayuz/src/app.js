@@ -1043,6 +1043,8 @@ function vtGoster(d) {
     (d.durum === 'calisiyor' && d.port ? ` (127.0.0.1:${d.port})` : '');
   $('#vt-mesaj').textContent = d.mesaj || '';
   $('#btn-vt-yedek').disabled = d.durum !== 'calisiyor';
+  $('#btn-vt-bilgi').disabled = d.durum !== 'calisiyor';
+  $('#btn-vt-yonetici').disabled = d.durum !== 'calisiyor';
   $('#btn-vt-yeniden').disabled = ['indiriliyor', 'kuruluyor', 'baslatiliyor'].includes(d.durum);
 }
 $('#btn-vt-yeniden').onclick = async () => {
@@ -1060,6 +1062,29 @@ $('#btn-vt-yedek').onclick = async () => {
     await motor('vt_yedek', { hedef }, { ad: 'Veritabanı yedekleniyor' });
     $('#vt-mesaj').textContent = 'Yedek alındı: ' + hedef;
   } catch (e) { $('#vt-mesaj').textContent = 'Yedek alınamadı: ' + e.message; }
+};
+
+$('#btn-vt-yonetici').onclick = async () => {
+  const kullanici = $('#vt-yon-ad').value.trim() || 'root';
+  const parola = $('#vt-yon-parola').value;
+  try {
+    await motor('vt_yonetici', { kullanici, parola }, { sessiz: true });
+    $('#vt-yon-parola').value = '';
+    $('#vt-mesaj').textContent = `Yönetici kaydedildi: ${kullanici} → 127.0.0.1:${D.vt?.port ?? ''}, veritabanı "urun".`;
+  } catch (e) { $('#vt-mesaj').textContent = 'Yönetici kaydedilemedi: ' + e.message; }
+};
+$('#btn-vt-bilgi').onclick = async () => {
+  const c = await sor('Veritabanının parolası gösterilecek. HeidiSQL, DBeaver ya da pgAdmin ile bağlanmak için kullan; kimseyle paylaşma. ' +
+    'API anahtarları ve günlük mesajları veritabanında şifreli durur, dış araçta okunamaz görünmeleri normaldir (günlükleri "Günlükler" bölümünden, imha kaydını Temizlik panelinden okuyabilirsin).',
+    [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'evet', yazi: 'Göster', birincil: true }]);
+  if (c !== 'evet') return;
+  try {
+    const b = await motor('vt_bilgi', {}, { sessiz: true });
+    const metin = `Sunucu: ${b.sunucu}\nPort: ${b.port}\nKullanıcı: ${b.kullanici}\nVeritabanı: ${b.veritabani}\nParola: ${b.parola}\n` +
+      `psql: "${b.psql}" -h ${b.sunucu} -p ${b.port} -U ${b.kullanici} ${b.veritabani}`;
+    const k = await sor(metin, [{ deger: 'kopyala', yazi: 'Kopyala' }, { deger: 'tamam', yazi: 'Kapat', birincil: true }]);
+    if (k === 'kopyala') await navigator.clipboard.writeText(metin);
+  } catch (e) { $('#vt-mesaj').textContent = 'Bağlantı bilgisi alınamadı: ' + e.message; }
 };
 
 // ------------------------------------------------------------------ şifreli günlükler (Ayarlar)

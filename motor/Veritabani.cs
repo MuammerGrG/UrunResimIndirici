@@ -15,7 +15,7 @@ namespace UrunMotor;
 ///     koddaki sabit SHA-256 ile doğrulanır, yalnızca bin\ lib\ share\ klasörleri %LOCALAPPDATA%\UrunResimIndirici\pgsql'e açılır.
 ///  2. initdb: %LOCALAPPDATA%\UrunResimIndirici\pgveri, scram-sha-256, UTF8, locale C; süper kullanıcı parolası rastgele,
 ///     DPAPI ile korunarak saklanır (pgparola.dpapi).
-///  3. pg_ctl ile yalnızca 127.0.0.1'de, bir kez seçilip saklanan boş bir portta başlatılır (pgayar.json).
+///  3. pg_ctl ile yalnızca 127.0.0.1'de, sabit 1959 portunda başlatılır (doluysa yedek port; pgayar.json).
 ///     Bayat postmaster.pid (çökmüş / öldürülmüş sunucudan) temizlenir; çalışan sunucu varsa ona bağlanılır.
 ///  4. Uygulama kapanınca durdurulur (pg_ctl stop -m fast).
 /// Herhangi bir adım olmazsa uygulama dosya modunda çalışmaya devam eder (<see cref="DosyaDepo"/>).
@@ -38,6 +38,7 @@ public static class Veritabani
     /// </summary>
     public const string PgSha256 = "6ae2465747d38647b156ad2465b16a3e463e88e4b22bd8e154333144c7b04ef4";
     public const string Kullanici = "urun", VeritabaniAdi = "urun";
+    public const int SabitPort = 1959;
 
     public static string Kok => Depo.YerelKok;
     public static string PgKlasor => Path.Combine(Kok, "pgsql");
@@ -266,6 +267,19 @@ public static class Veritabani
         File.Move(y + ".yeni", y, true);
     }
 
+    /// <summary>Dış bir araçla (HeidiSQL, DBeaver, pgAdmin, psql) bağlanmak için bilgiler. Parola yalnızca
+    /// bu Windows kullanıcısının DPAPI'siyle çözülebilir; günlüğe yazılmaz.</summary>
+    public static JsonObject BaglantiBilgisi()
+    {
+        if (Durum != "calisiyor" || Port is null) throw new HataMesaji("Veritabanı çalışmıyor; önce Ayarlar → Veritabanı'ndan başlat.");
+        var parola = ParolaOku() ?? throw new HataMesaji("Veritabanı parolası okunamadı (başka Windows kullanıcısı?).");
+        return new JsonObject
+        {
+            ["sunucu"] = "127.0.0.1", ["port"] = Port, ["kullanici"] = Kullanici, ["veritabani"] = VeritabaniAdi,
+            ["parola"] = parola, ["psql"] = Bin("psql"),
+        };
+    }
+
     static string ParolaOku()
     {
         try
@@ -361,13 +375,15 @@ public static class Veritabani
                 try { File.Delete(pidDosya); Gunluk.Yaz("Bayat postmaster.pid silindi (sunucu önceki oturumda düzgün kapanmamış)."); } catch { }
             }
         }
-        var port = KayitliPort() ?? 0;
-        if (port <= 0 || !PortBos(port))
+        // Sabit port 1959 (dış araçla bağlanırken hep aynı adres). Başka bir program tutuyorsa yedek port seçilir ve günlüğe yazılır.
+        var port = SabitPort;
+        if (!PortBos(port))
         {
-            if (port > 0) Gunluk.Yaz($"Kayıtlı port {port} başka bir programda; yeni port seçiliyor.");
-            port = BosPort();
-            PortKaydet(port);
+            var k = KayitliPort() ?? 0;
+            port = k > 0 && k != SabitPort && PortBos(k) ? k : BosPort();
+            Gunluk.Yaz($"Port {SabitPort} başka bir programda kullanılıyor; veritabanı geçici olarak {port} portunda açılıyor.");
         }
+        PortKaydet(port);
         var (kod, cikti) = await Calistir(Bin("pg_ctl"), new[]
         {
             "start", "-D", VeriKlasor, "-l", SunucuLogu, "-w", "-t", "90", "-o", $"-p {port} -c listen_addresses=127.0.0.1",
@@ -391,6 +407,35 @@ public static class Veritabani
         if (await k.ExecuteScalarAsync() != null) return;
         await using var o = new NpgsqlCommand($"CREATE DATABASE {VeritabaniAdi} ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0", c);
         await o.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Dış araçlarla bağlanmak için kullanıcının kendi seçtiği parolayla yönetici (SUPERUSER) rolü
+    /// oluşturur ya da parolasını değiştirir. Parola hiçbir dosyaya yazılmaz; PostgreSQL yalnızca SCRAM özetini saklar.
+    /// Programın kendi bağlantısı ("urun", rastgele parola) etkilenmez.</summary>
+    public static async Task YoneticiAyarla(string kullanici, string parola)
+    {
+        kullanici = (kullanici ?? "").Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(kullanici, "^[a-z_][a-z0-9_]{0,30}$"))
+            throw new HataMesaji("Kullanıcı adı küçük harf, rakam ve _ olmalı (ör. root).");
+        if (kullanici is Kullanici or "postgres") throw new HataMesaji($"\"{kullanici}\" programın kendi kullanıcısı; başka bir ad seç (ör. root).");
+        if ((parola ?? "").Length < 8) throw new HataMesaji("Parola en az 8 karakter olmalı.");
+        if (Durum != "calisiyor" || Port is null) throw new HataMesaji("Veritabanı çalışmıyor; önce başlat.");
+        var p = ParolaOku() ?? throw new HataMesaji("Veritabanı parolası okunamadı.");
+        await using var c = new NpgsqlConnection(Baglanti(Port.Value, p, "postgres"));
+        await c.OpenAsync();
+        await using (var k = new NpgsqlCommand("SET password_encryption = 'scram-sha-256'", c)) await k.ExecuteNonQueryAsync();
+        bool var_;
+        await using (var k = new NpgsqlCommand("SELECT 1 FROM pg_roles WHERE rolname = @r", c))
+        {
+            k.Parameters.AddWithValue("r", kullanici);
+            var_ = await k.ExecuteScalarAsync() != null;
+        }
+        // CREATE/ALTER ROLE parametre almaz: parola tırnak içinde, ' ikilenerek (standard_conforming_strings açık)
+        var lit = "'" + parola.Replace("'", "''") + "'";
+        var sql = var_ ? $"ALTER ROLE \"{kullanici}\" WITH LOGIN SUPERUSER PASSWORD {lit}"
+                       : $"CREATE ROLE \"{kullanici}\" WITH LOGIN SUPERUSER PASSWORD {lit}";
+        try { await using var k = new NpgsqlCommand(sql, c); await k.ExecuteNonQueryAsync(); }
+        catch (PostgresException e) { throw new HataMesaji("Yönetici kaydedilemedi: " + e.MessageText); }   // SQL metni (parola) günlüğe düşmesin
     }
 
     // ------------------------------------------------------------------ durdurma, yeniden başlatma, yedek
