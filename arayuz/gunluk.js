@@ -13,6 +13,7 @@ const gizliler = new Set();
 const DESENLER = [
   [/AIza[0-9A-Za-z_-]{20,}/g, '***'],
   [/gsk_[0-9A-Za-z]{16,}/g, '***'],
+  [/nvapi-[0-9A-Za-z_-]{16,}/g, '***'],
   [/sk-[0-9A-Za-z_-]{16,}/g, '***'],
   [/(bearer\s+)[0-9A-Za-z._-]{12,}/gi, '$1***'],
   [/((?:api[_-]?key|key|token|secret|anahtar)["']?\s*[=:]\s*["']?)[0-9A-Za-z._-]{12,}/gi, '$1***'],

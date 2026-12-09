@@ -65,8 +65,9 @@ public static class Komutlar
     static Yapay.Saglayici Saglayici(JsonObject a)
     {
         var s = a["saglayici"] as JsonObject ?? new JsonObject();
-        foreach (var k in new[] { "geminiAnahtar", "mistralAnahtar", "groqAnahtar" }) Gunluk.GizliEkle(S(s, k));
-        return new Yapay.Saglayici(S(s, "ad", "gemini"), S(s, "geminiAnahtar"), S(s, "model"), S(s, "mistralAnahtar"), S(s, "groqAnahtar"));
+        foreach (var k in new[] { "geminiAnahtar", "mistralAnahtar", "groqAnahtar", "nvidiaAnahtar" }) Gunluk.GizliEkle(S(s, k));
+        return new Yapay.Saglayici(S(s, "ad", "gemini"), S(s, "geminiAnahtar"), S(s, "model"), S(s, "mistralAnahtar"), S(s, "groqAnahtar"),
+            S(s, "nvidiaAnahtar"));
     }
 
     static Dictionary<string, Arama.Kirpma> Kirpmalar(JsonObject a)
@@ -91,7 +92,7 @@ public static class Komutlar
     static async Task<(string metin, string yontem)> Siniflandir(string metin, Yapay.Saglayici s, Is c, bool yapayZeka)
     {
         if (!Metin.BasliksizMi(metin)) return (metin, "hazir");
-        if (yapayZeka && (s.Ad == "ollama" || !string.IsNullOrWhiteSpace(s.GeminiAnahtar) || !string.IsNullOrWhiteSpace(s.GroqAnahtar) || !string.IsNullOrWhiteSpace(s.MistralAnahtar)))
+        if (yapayZeka && (s.Ad == "ollama" || s.AnahtarVar))
         {
             try
             {
@@ -112,8 +113,7 @@ public static class Komutlar
     {
         if (!B(a, "resimKontrol", true)) return null;
         var s = Saglayici(a);
-        if (s.Ad == "ollama" || (string.IsNullOrWhiteSpace(s.GeminiAnahtar) && string.IsNullOrWhiteSpace(s.GroqAnahtar) && string.IsNullOrWhiteSpace(s.MistralAnahtar)))
-            return null;
+        if (s.Ad == "ollama" || !s.AnahtarVar) return null;
         return (dosyalar, ad, arama, yol) => Yapay.ResimSec(dosyalar, ad, arama, yol.Replace("/", " / "), s, c.T, yemek);
     }
 
@@ -122,8 +122,7 @@ public static class Komutlar
     /// <summary>Kendine özel arama terimi olmayan ürünlere (ör. "Hot Chick") yapay zekâyla "acılı tavuk burger" gibi terim yazar.</summary>
     static async Task<int> AramaTerimleriYaz(List<Kategori> k, Yapay.Saglayici s, Is c)
     {
-        if (s.Ad == "ollama" || (string.IsNullOrWhiteSpace(s.GeminiAnahtar) && string.IsNullOrWhiteSpace(s.GroqAnahtar) && string.IsNullOrWhiteSpace(s.MistralAnahtar)))
-            return 0;
+        if (s.Ad == "ollama" || !s.AnahtarVar) return 0;
         var eksik = new List<(Kategori kat, Urun u)>();
         foreach (var kat in k)
         {

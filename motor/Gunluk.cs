@@ -29,6 +29,7 @@ public static class Gunluk
     {
         new(@"AIza[0-9A-Za-z_\-]{20,}", RegexOptions.CultureInvariant),                 // Google / Gemini
         new(@"gsk_[0-9A-Za-z]{16,}", RegexOptions.CultureInvariant),                    // Groq
+        new(@"nvapi-[0-9A-Za-z_\-]{16,}", RegexOptions.CultureInvariant),              // NVIDIA
         new(@"sk-[0-9A-Za-z_\-]{16,}", RegexOptions.CultureInvariant),                  // OpenAI biçimi
         new(@"(?i)(bearer\s+)[0-9A-Za-z._\-]{12,}", RegexOptions.CultureInvariant),
         new(@"(?i)((?:api[_-]?key|key|token|secret|anahtar)[""']?\s*[=:]\s*[""']?)[0-9A-Za-z._\-]{12,}", RegexOptions.CultureInvariant),
