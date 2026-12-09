@@ -232,6 +232,37 @@ textarea.kod { font: 13px/1.55 var(--kod); tab-size: 2; }
 .sonuc dd { margin: 0; word-break: break-all; }
 .sonuc .eksik { font-size: 13px; color: var(--soluk); max-height: 120px; overflow: auto; }
 
+/* araçlar: müzik indirici, temizlik */
+.araclar { border-top: 1px dashed var(--cizgi); padding-top: 10px; }
+.araclar .adim .no { font-size: 18px; padding-top: 4px; }
+.muzik-kart textarea { min-height: 44px; }
+.muzik-kart .secenekler { margin-bottom: 0; }
+.muzik-sira-kutu { background: var(--yuzey); border: 1px solid var(--cizgi); border-radius: var(--r); padding: 6px 0; margin-top: 16px; }
+.muzik-sira-bas { display: flex; justify-content: space-between; align-items: baseline; padding: 8px 16px; }
+.muzik-sira { list-style: none; margin: 0; padding: 0; max-height: calc(100vh - 470px); min-height: 80px; overflow: auto; }
+.muzik-sira li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto 120px 28px; gap: 10px; align-items: center; padding: 6px 16px; border-top: 1px solid var(--cizgi); font-size: 14px; }
+.muzik-sira li .no { font: 12.5px var(--kod); color: var(--soluk); font-variant-numeric: tabular-nums; }
+.muzik-sira li .ad { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.muzik-sira li .ad small { color: var(--soluk); margin-left: 6px; }
+.muzik-sira li .durum { font-size: 12.5px; color: var(--soluk); white-space: nowrap; }
+.muzik-sira li .cubuk { height: 6px; }
+.muzik-sira li button { border: 0; background: none; padding: 0 4px; color: var(--soluk); font-size: 16px; line-height: 1; }
+.muzik-sira li[data-durum="bitti"] .durum { color: var(--zeytin); }
+.muzik-sira li[data-durum="bitti"] .cubuk i { background: var(--zeytin); }
+.muzik-sira li[data-durum="atlandi"] .durum { color: var(--soluk); }
+.muzik-sira li[data-durum="hata"] .durum { color: var(--sumak); }
+.muzik-sira li[data-durum="iniyor"] .durum, .muzik-sira li[data-durum="donusturuluyor"] .durum, .muzik-sira li[data-durum="araniyor"] .durum { color: var(--safran); }
+.muzik-sira .bos { padding: 12px 16px; color: var(--soluk); border-top: 1px solid var(--cizgi); }
+.temizlik-kutu { max-height: calc(100vh - 360px); overflow: auto; border: 1px solid var(--cizgi); border-radius: var(--r-kucuk); }
+.temizlik-tablo { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.temizlik-tablo th { position: sticky; top: 0; background: var(--yuzey-2); text-align: left; font: 600 13px var(--baslik); color: var(--soluk); padding: 6px 10px; border-bottom: 1px solid var(--cizgi); }
+.temizlik-tablo td { padding: 5px 10px; border-bottom: 1px solid var(--cizgi); vertical-align: middle; }
+.temizlik-tablo td.yol { max-width: 0; width: 46%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 12.5px var(--kod); }
+.temizlik-tablo .sag { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.temizlik-tablo tr:hover td { background: var(--yuzey-2); }
+.temizlik-tablo .bos { color: var(--soluk); padding: 14px 10px; }
+.log-gun { width: auto; }
+
 /* kayıt */
 .kayit { border-top: 1px solid var(--cizgi); background: var(--yuzey); }
 .kayit-bas { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; border-radius: 0; padding: 8px 28px; background: transparent; font-weight: 400; text-align: left; }
@@ -276,3 +307,15 @@ legend { font: 600 15px var(--baslik); padding: 0 8px 0 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* KVKK: firma arşivleri */
+.kvkk-kart { margin-top: 14px; }
+.kvkk-kart h2 { font: 600 16px var(--baslik); margin: 0; }
+.kvkk-kart .temizlik-kutu { max-height: 320px; }
+.kvkk-kart .temizlik-tablo td.yol { width: 30%; }
+.kvkk-kart .temizlik-tablo button { padding: 4px 8px; font-size: 12.5px; }
+input.kisa { width: 64px; }
+button.tehlike { background: var(--sumak-acik); border-color: var(--sumak); color: var(--sumak); }
+button.tehlike:hover:not(:disabled) { background: var(--sumak); color: #fff; }
+.kvkk-kayit { max-height: 260px; overflow: auto; margin: 10px 0 0; padding: 10px; background: var(--fis); border: 1px solid var(--cizgi);
+  border-radius: var(--r-kucuk); font: 12px/1.5 var(--kod); white-space: pre-wrap; }

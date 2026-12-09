@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace UrunMotor;
 
-/// <summary>Menü / broşür okuma: Gemini (ücretsiz AI Studio anahtarı), yedek Mistral, yerel Ollama.</summary>
+/// <summary>Menü / broşür okuma: Gemini (ücretsiz AI Studio anahtarı), yedekler Groq, NVIDIA, Mistral; yerel Ollama.</summary>
 public static class Yapay
 {
     public const string MenuPrompt = """
@@ -235,6 +235,16 @@ SADECE şu JSON'u döndür:
                 }
         }
         catch (Exception) when (!t.IsCancellationRequested) { }
+        var liste = ModelSirala(adaylar, gemmalar);
+        lock (ModelOnbellek) ModelOnbellek[anahtar] = liste;
+        return liste;
+    }
+
+    /// <summary>Gemini anahtarıyla denenecek sıra: en iyi 2 Flash + 1 Flash-Lite, ardından Gemma (aynı anahtar, ayrı kota).</summary>
+    internal static List<string> ModelSirala(IEnumerable<string> adaylarG, IEnumerable<string> gemmalarG)
+    {
+        var adaylar = new HashSet<string>(adaylarG);
+        var gemmalar = new HashSet<string>(gemmalarG);
         var sirali = adaylar.OrderBy(x => x, StringComparer.Ordinal).OrderByDescending(x => x, new ModelSirasi()).ToList();
         // En yeni Flash'lar yoğunlukta takılabiliyor: en iyi 2 Flash + 1 Lite, sonra Gemma (ayrı kota).
         var flash = sirali.Where(m => !m.Contains("lite")).Take(2).Concat(sirali.Where(m => m.Contains("lite")).Take(1)).ToList();
@@ -244,9 +254,7 @@ SADECE şu JSON'u döndür:
         var gemma = gemmalar.OrderByDescending(m => Regex.Match(m, @"(\d+)b").Success ? int.Parse(Regex.Match(m, @"(\d+)b").Groups[1].Value) : 0)
             .ThenBy(m => m, StringComparer.Ordinal).Take(2).ToList();
         if (gemma.Count == 0) gemma.AddRange(GemmaYedek);
-        var liste = flash.Concat(gemma).Distinct().ToList();
-        lock (ModelOnbellek) ModelOnbellek[anahtar] = liste;
-        return liste;
+        return flash.Concat(gemma).Distinct().ToList();
     }
 
     sealed class ModelSirasi : IComparer<string>
@@ -674,6 +682,155 @@ SADECE şu JSON'u döndür:
         }
     }
 
+    // ------------------------------------------------------------------ NVIDIA (build.nvidia.com, ücretsiz yedek)
+    // OpenAI uyumlu uç: ücretsiz "nvapi-..." anahtarı, dakikada ~40 istek. Modeller sırayla denenir (biri kapanırsa sonraki):
+    // değiştirmek için yalnızca bu listeler düzenlenir. Kaynak: build.nvidia.com model sayfaları / docs.api.nvidia.com.
+    public const string NvidiaUrl = "https://integrate.api.nvidia.com/v1/chat/completions";
+    /// <summary>Resim okuyabilen (görsel) modeller: menü / broşür okuma ve resim kontrolü.</summary>
+    public static readonly string[] NvidiaGorselModeller = { "meta/llama-3.2-90b-vision-instruct", "meta/llama-3.2-11b-vision-instruct" };
+    /// <summary>Yalnızca metin: arama terimleri ve düz liste düzenleme.</summary>
+    public static readonly string[] NvidiaMetinModeller = { "meta/llama-3.3-70b-instruct", "meta/llama-3.2-90b-vision-instruct" };
+    /// <summary>NVIDIA barındırılan uçları istek içindeki base64 resmi ≈180 000 karakterle sınırlar (daha büyüğü için ayrı yükleme API'si).</summary>
+    internal const int NvidiaB64Siniri = 180_000;
+    /// <summary>Llama 3.2 Vision bir istekte tek resim alır: çok sayfalı menü sayfa sayfa okunur, resim kontrolünde adaylar kolaja dizilir.</summary>
+    internal const int NvidiaResimSiniri = 1;
+    internal const int NvidiaMaksCikti = 8192;
+
+    /// <summary>OpenAI biçiminde istek gövdesi. Resimler data URL olarak (data:image/jpeg;base64,...) eklenir.</summary>
+    internal static JsonObject NvidiaGovde(string model, string istem, IList<string> resimB64, bool jsonMod, int maksCikti = 4096)
+    {
+        JsonNode icerik;
+        if (resimB64 == null || resimB64.Count == 0) icerik = istem;
+        else
+        {
+            var a = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = istem });
+            foreach (var b in resimB64)
+                a.Add(new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = "data:image/jpeg;base64," + b } });
+            icerik = a;
+        }
+        var g = new JsonObject
+        {
+            ["model"] = model, ["temperature"] = 0.1, ["top_p"] = 0.7, ["max_tokens"] = Math.Min(maksCikti, NvidiaMaksCikti), ["stream"] = false,
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = icerik }),
+        };
+        if (jsonMod) g["response_format"] = new JsonObject { ["type"] = "json_object" };
+        return g;
+    }
+
+    /// <summary>Cevaptan metni çıkarır (içerik dizi de olabilir; &lt;think&gt; blokları atılır).</summary>
+    internal static string NvidiaCevapCoz(string ham)
+    {
+        JsonNode d;
+        try { d = JsonNode.Parse(ham); } catch (JsonException) { throw new HataMesaji("NVIDIA cevabı okunamadı"); }
+        var ct = d?["choices"] is JsonArray ch && ch.Count > 0 ? ch[0]?["message"]?["content"] : null;
+        string metin = ct switch
+        {
+            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
+            JsonArray a => string.Concat(a.Select(x => x?["text"]?.GetValue<string>() ?? "")),
+            _ => "",
+        };
+        return Dusunce.Replace(metin, "").Trim();
+    }
+
+    /// <summary>Retry-After başlığı (saniye ya da tarih) → saniye; yoksa null.</summary>
+    internal static double? NvidiaBekleme(HttpResponseMessage c)
+    {
+        var ra = c.Headers.RetryAfter;
+        if (ra?.Delta is TimeSpan d) return d.TotalSeconds;
+        if (ra?.Date is DateTimeOffset t) return Math.Max(0, (t - DateTimeOffset.UtcNow).TotalSeconds);
+        if (c.Headers.TryGetValues("retry-after", out var v)) return GroqSure(v.FirstOrDefault());
+        return null;
+    }
+
+    /// <summary>Test için değiştirilebilir HTTP gönderici (varsayılan: ortak HttpClient).</summary>
+    internal static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> NvidiaGonder = (i, t) => Http.SendAsync(i, t);
+
+    public static async Task<string> Nvidia(IList<string> grup, string anahtar, string istem, Action<string> log, CancellationToken t,
+        bool jsonMod = false, int maksCikti = 4096, int resimBoyu = 1280)
+    {
+        grup = Resim.PdfleriAc(grup);
+        if (grup.Count > NvidiaResimSiniri) throw new HataMesaji($"NVIDIA bir istekte en fazla {NvidiaResimSiniri} resim alır.");
+        var resimler = grup.Select(g => Resim.SinirliJpegB64(g, resimBoyu, NvidiaB64Siniri)).ToList();
+        var modeller = resimler.Count > 0 ? NvidiaGorselModeller : NvidiaMetinModeller;
+        var hatalar = new List<string>();
+        foreach (var model in modeller)
+        {
+            bool json = jsonMod;
+            int bekleme = 0, yogun = 0, duzeltme = 0;
+            while (true)
+            {
+                t.ThrowIfCancellationRequested();
+                var govde = NvidiaGovde(model, istem, resimler, json, maksCikti);
+                int tekrar = bekleme + yogun + duzeltme;
+                log($"   → NVIDIA {model} deneniyor" + (tekrar > 0 ? $" (tekrar {tekrar})" : "") + "...");
+                var sw = Stopwatch.StartNew();
+                int kod; string ham; double? ra;
+                using (var nabiz = new Nabiz(log, (n, sn) => $"   … NVIDIA {model} çalışıyor ({sn} sn)"))
+                {
+                    try
+                    {
+                        using var istek = new HttpRequestMessage(HttpMethod.Post, NvidiaUrl)
+                        { Content = new StringContent(govde.ToJsonString(), Encoding.UTF8, "application/json") };
+                        istek.Headers.Authorization = new("Bearer", anahtar.Trim());
+                        istek.Headers.Accept.ParseAdd("application/json");
+                        using var cts = CancellationTokenSource.CreateLinkedTokenSource(t);
+                        cts.CancelAfter(TimeSpan.FromSeconds(180));
+                        using var c = await NvidiaGonder(istek, cts.Token);
+                        kod = (int)c.StatusCode;
+                        ham = await c.Content.ReadAsStringAsync(cts.Token);
+                        ra = NvidiaBekleme(c);
+                    }
+                    catch (Exception e) when (e is HttpRequestException || (e is OperationCanceledException && !t.IsCancellationRequested))
+                    {
+                        log($"   NVIDIA {model}: bağlantı/zaman aşımı ({e.GetType().Name}).");
+                        hatalar.Add($"{model}: bağlantı");
+                        break;
+                    }
+                }
+                if (kod == 200)
+                {
+                    var metin = NvidiaCevapCoz(ham);
+                    if (metin.Length > 0) { log($"   ✓ NVIDIA {model} cevap verdi ({(int)sw.Elapsed.TotalSeconds} sn)."); return metin; }
+                    hatalar.Add($"{model}: boş");
+                    break;
+                }
+                var hamK = (ham ?? "").ToLowerInvariant();
+                if (kod is 401 or 403) throw new AnahtarHatasi("NVIDIA anahtarı geçersiz — Ayarlar'dan yeniden gir (build.nvidia.com → ücretsiz anahtar).");
+                if (kod == 400 && json && (hamK.Contains("response_format") || hamK.Contains("json")) && ++duzeltme <= 1) { json = false; continue; }
+                if (kod == 429)
+                {
+                    if (++bekleme > 3) { hatalar.Add($"{model}: kota"); log($"   NVIDIA {model}: dakikalık sınır aşılamadı, sonraki modele geçiliyor."); break; }
+                    var bekle = (int)Math.Ceiling(Math.Min(ra ?? 15 * bekleme, 90)) + 1;
+                    log($"   NVIDIA dakikalık sınır (HTTP 429): {bekle} sn bekleniyor...");
+                    await Task.Delay(bekle * 1000, t);
+                    continue;
+                }
+                if (kod >= 500)
+                {
+                    if (++yogun > 2) { hatalar.Add($"{model}: yoğun"); break; }
+                    log($"   NVIDIA {model} yoğun (HTTP {kod}), {6 * yogun} sn bekleniyor...");
+                    await Task.Delay(6000 * yogun, t);
+                    continue;
+                }
+                // 404 (model kapandı), 400 / 413 / 422 (istek bu modele uymadı): sonraki model
+                log($"   NVIDIA {model}: HTTP {kod} — {Regex.Replace(ham.Length > 200 ? ham[..200] : ham, @"\s+", " ")}");
+                hatalar.Add($"{model}: HTTP {kod}");
+                break;
+            }
+        }
+        throw new HataMesaji("NVIDIA okuyamadı → " + string.Join(" | ", hatalar.Count > 0 ? hatalar : new List<string> { "?" }));
+    }
+
+    /// <summary>Birden çok sayfayı NVIDIA ile tek tek okur (model bir istekte tek resim alır).</summary>
+    static async Task<string> NvidiaSayfaSayfa(IList<string> grup, string anahtar, string istem, Action<string> log, CancellationToken t)
+    {
+        var sayfalar = Resim.PdfleriAc(grup);
+        if (sayfalar.Count <= 1) return await Nvidia(sayfalar, anahtar, istem, log, t);
+        var parca = new List<string>();
+        foreach (var sayfa in sayfalar) parca.Add((await Nvidia(new[] { sayfa }, anahtar, istem, log, t)).Trim());
+        return string.Join("\n\n", parca);
+    }
+
     // ------------------------------------------------------------------ Ollama (yerel)
     public static async Task<string> Ollama(IList<string> grup, string model, string istem, CancellationToken t)
     {
@@ -702,17 +859,33 @@ SADECE şu JSON'u döndür:
     }
 
     // ------------------------------------------------------------------ üst seviye
-    public sealed record Saglayici(string Ad, string GeminiAnahtar, string Model, string MistralAnahtar, string GroqAnahtar = "");
+    public sealed record Saglayici(string Ad, string GeminiAnahtar, string Model, string MistralAnahtar, string GroqAnahtar = "", string NvidiaAnahtar = "")
+    {
+        /// <summary>Ollama dışında, anahtarı girilmiş bir bulut sağlayıcısı var mı?</summary>
+        public bool AnahtarVar => !string.IsNullOrWhiteSpace(GeminiAnahtar) || !string.IsNullOrWhiteSpace(GroqAnahtar) ||
+                                  !string.IsNullOrWhiteSpace(NvidiaAnahtar) || !string.IsNullOrWhiteSpace(MistralAnahtar);
+    }
 
-    /// <summary>Sırayla: Gemini Flash → Gemma (aynı anahtar) → Groq → Mistral. Biri olmazsa sonrakine geçer.</summary>
-    static async Task<T> Zincir<T>(Saglayici s, Action<string> log, CancellationToken t,
-        Func<Task<T>> gemini, Func<Task<T>> groq, Func<Task<T>> mistral)
+    /// <summary>
+    /// Sırayla: Gemini Flash → Gemma (aynı Gemini anahtarı, <see cref="GeminiModelleri"/>) → Groq → NVIDIA → Mistral.
+    /// Anahtarı girilmemiş sağlayıcı atlanır; biri olmazsa sonrakine geçilir.
+    /// </summary>
+    internal static List<(string ad, Func<Task<T>> f)> ZincirAdimlari<T>(Saglayici s,
+        Func<Task<T>> gemini, Func<Task<T>> groq, Func<Task<T>> nvidia, Func<Task<T>> mistral)
     {
         var adimlar = new List<(string ad, Func<Task<T>> f)>();
         if (!string.IsNullOrWhiteSpace(s.GeminiAnahtar)) adimlar.Add(("Gemini", gemini));
         if (!string.IsNullOrWhiteSpace(s.GroqAnahtar)) adimlar.Add(("Groq", groq));
+        if (!string.IsNullOrWhiteSpace(s.NvidiaAnahtar)) adimlar.Add(("NVIDIA", nvidia));
         if (!string.IsNullOrWhiteSpace(s.MistralAnahtar)) adimlar.Add(("Mistral", mistral));
-        if (adimlar.Count == 0) throw new AnahtarHatasi("Yapay zekâ anahtarı yok — Ayarlar'dan ücretsiz Gemini (ya da Groq) anahtarını gir.");
+        return adimlar;
+    }
+
+    internal static async Task<T> Zincir<T>(Saglayici s, Action<string> log, CancellationToken t,
+        Func<Task<T>> gemini, Func<Task<T>> groq, Func<Task<T>> nvidia, Func<Task<T>> mistral)
+    {
+        var adimlar = ZincirAdimlari(s, gemini, groq, nvidia, mistral);
+        if (adimlar.Count == 0) throw new AnahtarHatasi("Yapay zekâ anahtarı yok — Ayarlar'dan ücretsiz Gemini (ya da Groq / NVIDIA) anahtarını gir.");
         var hatalar = new List<string>();
         AnahtarHatasi anahtarHatasi = null;
         bool ucretsizKapali = false;
@@ -756,6 +929,7 @@ SADECE şu JSON'u döndür:
                     parca.Add((await Groq(new[] { sayfa }, s.GroqAnahtar, istem, log, t)).Trim());
                 return string.Join("\n\n", parca);
             },
+            () => NvidiaSayfaSayfa(grup, s.NvidiaAnahtar, istem, log, t),
             () => Mistral(grup, s.MistralAnahtar, istem, log, t));
     }
 
@@ -816,6 +990,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         return await Zincir(s, log, t,
             async () => Coz(await Gemini(bos, s.GeminiAnahtar, s.Model, istem, log, t, jsonMod: true)),
             async () => Coz(await Groq(bos, s.GroqAnahtar, istem, log, t, jsonMod: true)),
+            async () => Coz(await Nvidia(bos, s.NvidiaAnahtar, istem, log, t, jsonMod: true)),
             async () => Coz(await Mistral(bos, s.MistralAnahtar, istem, log, t, jsonMod: true)));
     }
 
@@ -842,6 +1017,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         var sira = new List<Func<Task<int>>>();
         if (!string.IsNullOrWhiteSpace(s.GroqAnahtar)) sira.Add(async () => Coz(await Groq(dosyalar, s.GroqAnahtar, istem, sessiz, t, jsonMod: true, maksCikti: 200, resimBoyu: 512)));
         if (!string.IsNullOrWhiteSpace(s.GeminiAnahtar)) sira.Add(async () => Coz(await Gemini(dosyalar, s.GeminiAnahtar, s.Model, istem, sessiz, t, jsonMod: true, resimBoyu: 512)));
+        if (!string.IsNullOrWhiteSpace(s.NvidiaAnahtar)) sira.Add(async () => Coz(await NvidiaKolajla(dosyalar, s.NvidiaAnahtar, istem, sessiz, t)));
         if (!string.IsNullOrWhiteSpace(s.MistralAnahtar)) sira.Add(async () => Coz(await Mistral(dosyalar, s.MistralAnahtar, istem, sessiz, t, jsonMod: true, resimBoyu: 512)));
         foreach (var f in sira)
         {
@@ -850,6 +1026,20 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
             catch (Exception) { }
         }
         return -1;
+    }
+
+    /// <summary>NVIDIA tek resim alır: adaylar numaralı tek kolaja dizilip öyle sorulur.</summary>
+    static async Task<string> NvidiaKolajla(IList<string> dosyalar, string anahtar, string istem, Action<string> log, CancellationToken t)
+    {
+        if (dosyalar.Count <= 1) return await Nvidia(dosyalar, anahtar, istem, log, t, jsonMod: true, maksCikti: 200, resimBoyu: 512);
+        var yol = Path.Combine(Path.GetTempPath(), $"urun_kolaj_{Guid.NewGuid():N}.jpg");
+        try
+        {
+            using (var k = Resim.Kolaj(dosyalar)) File.WriteAllBytes(yol, Resim.Jpeg(k, 85));
+            var ist = istem + $"\n(Aday resimler TEK resimde numaralı kareler olarak dizili: kırmızı etiketteki numara 1-{dosyalar.Count}.)";
+            return await Nvidia(new[] { yol }, anahtar, ist, log, t, jsonMod: true, maksCikti: 200, resimBoyu: 1024);
+        }
+        finally { try { File.Delete(yol); } catch { } }
     }
 
     // ------------------------------------------------------------------ broşür (JSON)
@@ -1107,6 +1297,30 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
                 var birlesik = BrosurBirlestir(cevaplar, farklarKoru: sayfalar.Count == 1 && kisa.Length == liste.Length);
                 if (((JsonArray)birlesik["urunler"]).Count == 0)
                     throw sonHata as HataMesaji ?? new HataMesaji("Groq broşürden ürün çıkaramadı" + (sonHata != null ? $" ({sonHata.GetType().Name})" : ""));
+                return BrosurJsonMetne(birlesik, ilk6) with { Kirpmalar = new() };
+            },
+            async () =>
+            {
+                log("   (NVIDIA ile broşür fotoğrafları kesilmez, resimler internetten bulunur; sayfalar tek tek okunur)");
+                var sayfalar = Resim.PdfleriAc(ilk6);
+                var cevaplar = new List<JsonNode>();
+                Exception sonHata = null;
+                for (int i = 0; i < sayfalar.Count; i++)
+                {
+                    if (sayfalar.Count > 1) log($"   NVIDIA: sayfa {i + 1}/{sayfalar.Count}");
+                    var ist = BirlesikPrompt.Replace("{n}", "1").Replace("{liste_notu}", listeNotu);
+                    try { cevaplar.Add(JsonCoz(await Nvidia(new[] { sayfalar[i] }, s.NvidiaAnahtar, ist, log, t, jsonMod: true, maksCikti: NvidiaMaksCikti))); }
+                    catch (OperationCanceledException) when (t.IsCancellationRequested) { throw; }
+                    catch (AnahtarHatasi) { throw; }
+                    catch (Exception e)
+                    {
+                        sonHata = e;
+                        log($"   NVIDIA sayfa {i + 1} okunamadı ({(e is HataMesaji ? e.Message : e.GetType().Name + ": " + e.Message)}), sonraki sayfaya geçiliyor.");
+                    }
+                }
+                var birlesik = BrosurBirlestir(cevaplar, farklarKoru: sayfalar.Count == 1);
+                if (((JsonArray)birlesik["urunler"]).Count == 0)
+                    throw sonHata as HataMesaji ?? new HataMesaji("NVIDIA broşürden ürün çıkaramadı" + (sonHata != null ? $" ({sonHata.GetType().Name})" : ""));
                 return BrosurJsonMetne(birlesik, ilk6) with { Kirpmalar = new() };
             },
             async () =>

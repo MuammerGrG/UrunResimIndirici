@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' resim: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' resim: data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
 <title>Ürün Resim İndirici</title>
 <link rel="stylesheet" href="../node_modules/@fontsource/bricolage-grotesque/600.css">
 <link rel="stylesheet" href="../node_modules/@fontsource/bricolage-grotesque/800.css">
@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="../node_modules/@fontsource/figtree/600.css">
 <link rel="stylesheet" href="../node_modules/@fontsource/jetbrains-mono/400.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="tek.css">
 </head>
 <body>
 <div class="uygulama">
@@ -31,6 +32,11 @@
       <li><button class="adim" data-adim="resim"><span class="no">3</span><span class="adim-ad">Resimler</span><span class="adim-bilgi" id="b-resim">indirilmedi</span></button></li>
       <li><button class="adim" data-adim="cikti"><span class="no">4</span><span class="adim-ad">POS çıktısı</span><span class="adim-bilgi" id="b-cikti">hazırlanmadı</span></button></li>
     </ol>
+    <ol class="adimlar araclar" aria-label="Araçlar">
+      <li><button class="adim" data-adim="tek"><span class="no">◧</span><span class="adim-ad">Tek Resim</span><span class="adim-bilgi" id="b-tek">bir ürün, bir resim</span></button></li>
+      <li><button class="adim" data-adim="muzik"><span class="no">♪</span><span class="adim-ad">Müzik İndirici</span><span class="adim-bilgi" id="b-muzik">YouTube'dan MP3</span></button></li>
+      <li><button class="adim" data-adim="temizlik"><span class="no">⌫</span><span class="adim-ad">Temizlik</span><span class="adim-bilgi" id="b-temizlik">önceki firmadan kalanlar</span></button></li>
+    </ol>
     <div class="fis-toplam" aria-live="polite">
       <div><span>Kategori</span><b id="t-kat">0</b></div>
       <div><span>Ürün</span><b id="t-urun">0</b></div>
@@ -49,7 +55,7 @@
         <span>Firma</span>
         <input id="firma" placeholder="Boşsa SQL / Pro dosyasındaki firma adı kullanılır" autocomplete="off">
       </label>
-      <button class="hafif" id="btn-firma-klasor" title="Bu firmanın çıktı klasörünü aç">Firma klasörü</button>
+      <button class="hafif" id="btn-firma-klasor" title="Bu firmanın teslim (düz çıktı) klasörünü aç">Teslim klasörü</button>
       <div class="guncelleme" id="guncelleme" hidden></div>
     </header>
 
@@ -189,8 +195,178 @@
             </div>
           </div>
           <div class="sonuc" id="sonuc" aria-live="polite">
-            <p class="bos">Çıktı, firma klasörüne kaydedilir. Resimler indirilmeden de oluşturulabilir; resmi olmayan ürünler resimsiz yazılır.</p>
+            <p class="bos">Çıktı, teslim klasörüne kaydedilir (firma arşivindeki kopyası şifrelenir). Resimler indirilmeden de oluşturulabilir; resmi olmayan ürünler resimsiz yazılır.</p>
           </div>
+        </div>
+      </section>
+
+      <!-- Müzik İndirici -->
+      <section class="panel" data-panel="muzik" hidden>
+        <div class="baslik-sira">
+          <h1>Müzik İndirici</h1>
+          <div class="sira">
+            <button class="hafif" id="btn-muzik-klasor">Müzik klasörünü aç</button>
+            <button class="hafif" id="btn-muzik-durdur" hidden>Durdur</button>
+            <button class="birincil" id="btn-muzik-baslat">İndirmeyi başlat</button>
+          </div>
+        </div>
+        <p class="aciklama">YouTube'dan orijinal şarkıları MP3 olarak indirir; canlı, remix, cover, saatlik ve albüm videoları atlanır. İlk kullanımda ücretsiz yt-dlp ve ffmpeg bir kez indirilir.</p>
+        <div class="anahtar" role="radiogroup" aria-label="Mod">
+          <button role="radio" data-muzik-mod="parca">Tek parça</button>
+          <button role="radio" data-muzik-mod="sanatci">Sanatçının en iyileri</button>
+          <button role="radio" data-muzik-mod="youtube">YouTube listesi</button>
+          <button role="radio" data-muzik-mod="spotify">Spotify listesi</button>
+          <button role="radio" data-muzik-mod="top">YouTube Top 50</button>
+        </div>
+        <div class="kart muzik-kart">
+          <label class="alan"><span id="muzik-sorgu-baslik">Şarkı</span>
+            <textarea id="muzik-sorgu" rows="2" spellcheck="false"></textarea>
+          </label>
+          <div class="secenekler">
+            <label>Ses kalitesi <select id="muzikKalite"><option value="320">320 kbps</option><option value="192">192 kbps</option><option value="128">128 kbps</option></select></label>
+            <label data-muzik-alan="sanatci">Sanatçı başına <input type="number" id="muzikAdet" min="10" max="200" step="10"> şarkı</label>
+            <label data-muzik-alan="top">Ülke <select id="muzikUlke"><option value="TR">Türkiye</option><option value="Global">Global</option><option value="US">ABD</option><option value="DE">Almanya</option><option value="UK">İngiltere</option><option value="FR">Fransa</option></select></label>
+            <label class="kutu"><input type="checkbox" id="muzikSanatciKlasoru"> Her sanatçıya ayrı klasör</label>
+          </div>
+          <label class="alan">İndirme klasörü
+            <span class="dosya-sec"><input id="muzikKlasor"><button class="hafif" id="btn-muzik-klasor-sec">Seç</button></span>
+          </label>
+          <div class="sira">
+            <button id="btn-muzik-ekle">Sıraya ekle</button>
+            <button class="hafif" id="btn-muzik-sira-temizle">Sırayı temizle</button>
+            <span class="ipucu" id="muzik-not"></span>
+          </div>
+        </div>
+        <div class="ilerleme" id="muzik-ilerleme" hidden><div class="cubuk"><i id="muzik-cubuk"></i></div><span id="muzik-ilerleme-yazi"></span></div>
+        <div class="muzik-sira-kutu">
+          <div class="muzik-sira-bas"><h2>İndirme sırası</h2><span class="ipucu" id="muzik-sira-ozet">boş</span></div>
+          <ol class="muzik-sira" id="muzik-sira"></ol>
+        </div>
+      </section>
+
+      <!-- ============ Tek Resim (bağımsız mod: liste / firma / POS çıktısı kullanmaz) — tek.js, tek.css ============ -->
+      <section class="panel tek" data-panel="tek" hidden>
+        <div class="baslik-sira">
+          <h1>Tek Resim</h1>
+          <span class="ipucu">Ürün listesinden ve firmadan bağımsız: bir ad yaz, bir resim al.</span>
+        </div>
+        <form class="kart tek-arama" id="tek-form" autocomplete="off">
+          <div class="tek-arama-sira">
+            <input id="tek-sorgu" type="search" placeholder="Ürün adı ya da kelime (ör. Ayran 300 ml, limonata, kahve fincanı)" aria-label="Aranacak ürün adı ya da kelime">
+            <button class="birincil" id="tek-ara" type="submit">Ara</button>
+          </div>
+          <div class="sira">
+            <div class="anahtar kucuk" role="radiogroup" aria-label="Kaynak">
+              <button type="button" role="radio" data-tek-kaynak="web">Ürün resmi (web)</button>
+              <button type="button" role="radio" data-tek-kaynak="stok">Stok resim (ücretsiz)</button>
+            </div>
+            <label class="tek-stok-alan" data-tek-stok>Stok kaynağı
+              <select id="tek-stok-kaynak">
+                <option value="stok">Hepsi</option>
+                <option value="openverse">Openverse</option>
+                <option value="wikimedia">Wikimedia Commons</option>
+                <option value="pexels">Pexels (anahtar gerekir)</option>
+                <option value="pixabay">Pixabay (anahtar gerekir)</option>
+              </select>
+            </label>
+            <label class="kutu" data-tek-stok title="CC BY-NC / ND gibi ticari kullanıma kapalı lisanslar gösterilmez"><input type="checkbox" id="tek-ticari" checked> Sadece ticari kullanıma uygun</label>
+          </div>
+          <p class="ipucu" id="tek-kaynak-not"></p>
+        </form>
+
+        <div class="tek-izgara">
+          <div class="tek-sonuclar">
+            <div class="tek-birak" id="tek-birak" tabindex="0">
+              Kendi resmini buraya sürükle ya da <b>Ctrl+V</b> ile yapıştır: olduğu gibi kaydedilir ya da kütüphaneye eklenir.
+            </div>
+            <div class="tek-aday-izgara" id="tek-adaylar" aria-live="polite"></div>
+            <div class="sira tek-daha">
+              <button class="hafif" id="tek-daha" type="button" hidden>Daha fazla</button>
+              <span class="ipucu" id="tek-durum"></span>
+            </div>
+          </div>
+
+          <aside class="kart tek-onizleme" id="tek-onizleme" aria-live="polite">
+            <div class="tek-buyuk" id="tek-buyuk"><span class="ipucu">Bir resme tıkla, burada büyük hali görünsün.</span></div>
+            <dl class="tek-bilgi" id="tek-bilgi" hidden></dl>
+            <div class="tek-cikti">
+              <label class="kutu" title="Kapalıyken resim indirildiği boyutta kaydedilir"><input type="checkbox" id="tek-boyutlandir"> Boyutlandır (600×600 kare)</label>
+              <div class="tek-boyut-alt" id="tek-boyut-alt" hidden>
+                <label class="kutu"><input type="checkbox" id="tek-dolgu"> Kırpma yerine beyaz arka planla doldur</label>
+              </div>
+              <label class="tek-bicim">Biçim
+                <select id="tek-bicim">
+                  <option value="asil">Asıl biçim (JPG/PNG aynen, diğerleri PNG)</option>
+                  <option value="jpg">JPG</option>
+                  <option value="png">PNG</option>
+                </select>
+              </label>
+              <label class="kutu"><input type="checkbox" id="tek-atif-dosya" checked> Stok resimde atıf .txt dosyası da yaz</label>
+            </div>
+            <div class="sira">
+              <button class="birincil" id="tek-kaydet" type="button" disabled>Kaydet…</button>
+              <button id="tek-pano" type="button" disabled>Panoya kopyala</button>
+              <button class="hafif" id="tek-atif-kopyala" type="button" disabled>Atıfı kopyala</button>
+            </div>
+            <details class="tek-kutuphane" id="tek-kutuphane">
+              <summary>Kütüphaneye ekle</summary>
+              <div class="tek-kutuphane-govde">
+                <label class="alan">Kategori (klasör)
+                  <input id="tek-kategori" list="tek-kategoriler" placeholder="ör. İçecekler ya da Döner/Izgara">
+                  <datalist id="tek-kategoriler"></datalist>
+                </label>
+                <label class="alan">Ürün adı (dosya adı) <input id="tek-ad"></label>
+                <div class="sira">
+                  <button id="tek-kutuphaneye" type="button" disabled>Kütüphaneye ekle</button>
+                  <span class="ipucu">Ortak resim kütüphanesine .jpg olarak kaydedilir.</span>
+                </div>
+              </div>
+            </details>
+          </aside>
+        </div>
+      </section>
+      <!-- ============ /Tek Resim ============ -->
+
+      <!-- Temizlik -->
+      <section class="panel" data-panel="temizlik" hidden>
+        <div class="baslik-sira">
+          <h1>Temizlik</h1>
+          <div class="sira">
+            <button class="hafif" id="btn-temizlik-tara">Yeniden tara</button>
+            <button id="btn-yeni-firma" title="Yüklenen liste, ürünler, firma adı ve seçili dosyalar sıfırlanır">Yeni firma</button>
+            <button class="birincil" id="btn-temizle" disabled>Seçilenleri temizle</button>
+          </div>
+        </div>
+        <p class="aciklama">Önceki firmadan kalan şifreli arşiv dosyaları, SQL / Pro çıktıları, Excel ve liste dosyaları ile geçici menü klasörleri. Ortak resim kütüphanesi, POS programının canlı veritabanı (-wal / -shm dosyaları dahil) ve yedekleri hiçbir zaman listelenmez. Windows'ta silinenler Geri Dönüşüm Kutusu'na gider.</p>
+        <div class="kart">
+          <div class="sira">
+            <label class="kutu"><input type="checkbox" id="temizlik-hepsi"> Tümünü seç</label>
+            <span class="ipucu" id="temizlik-ozet"></span>
+          </div>
+          <div class="temizlik-kutu">
+            <table class="temizlik-tablo">
+              <thead><tr><th></th><th>Öğe</th><th>Tür</th><th>Firma</th><th class="sag">Boyut</th><th>Tarih</th></tr></thead>
+              <tbody id="temizlik-liste"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="kart kvkk-kart">
+          <div class="baslik-sira">
+            <h2>KVKK: firma arşivleri</h2>
+            <div class="sira">
+              <label>Saklama süresi <input type="number" id="kvkkGun" min="1" max="180" step="1" class="kisa"> gün</label>
+              <button class="hafif" id="btn-kvkk-kayit">İmha kaydı</button>
+              <button class="tehlike" id="btn-kvkk-suresi-dolan">Süresi dolanları şimdi imha et</button>
+            </div>
+          </div>
+          <p class="ipucu">Müşteri veritabanı ve SQL kopyaları firma arşivinde şifreli (AES-GCM, anahtar Windows hesabına bağlı) tutulur. Son işten sonra saklama süresi (en fazla 180 gün) dolunca açılışta kişisel veriler geri dönüşsüz imha edilir; kategoriler, ürünler, fiyatlar, porsiyonlar, opsiyonlar ve resimler kalır. Teslim klasörüne ve POS programının canlı veritabanına dokunulmaz.</p>
+          <div class="temizlik-kutu">
+            <table class="temizlik-tablo">
+              <thead><tr><th>Firma</th><th>Son iş</th><th>Kalan</th><th>Dosyalar</th><th></th></tr></thead>
+              <tbody id="kvkk-liste"></tbody>
+            </table>
+          </div>
+          <pre id="kvkk-kayit" class="kvkk-kayit" hidden></pre>
         </div>
       </section>
     </main>
@@ -239,6 +415,10 @@
         <input type="password" id="groqAnahtar" autocomplete="off" placeholder="gsk_…">
       </label>
       <p class="ipucu">Gemini yoğunken ya da model kapandığında devreye girer. <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a> sayfasından Google hesabınla "Create API Key". Kart gerekmez.</p>
+      <label class="alan">Yedek: NVIDIA API anahtarı (ücretsiz, isteğe bağlı)
+        <input type="password" id="nvidiaAnahtar" autocomplete="off" placeholder="nvapi-…">
+      </label>
+      <p class="ipucu">build.nvidia.com → ücretsiz anahtar: <a href="https://build.nvidia.com" target="_blank">build.nvidia.com</a> sayfasında ücretsiz hesap aç, bir modelde "Get API Key" ile "nvapi-" ile başlayan anahtarı al. Dakikada ~40 istek; Groq'tan sonra, Mistral'dan önce denenir.</p>
       <label class="alan">Yedek: Mistral anahtarı (ücretli, isteğe bağlı) <input type="password" id="mistralAnahtar" autocomplete="off"></label>
       <label class="alan">Model (boş = en yeni uygun model) <input id="model" placeholder="otomatik"></label>
       <label class="alan">Ollama modeli <input id="ollamaModel" placeholder="qwen2.5vl:7b"></label>
@@ -252,9 +432,29 @@
         <span class="dosya-sec"><input id="yerelArsiv" placeholder="Elindeki menü resimleri klasörü"><button type="button" class="hafif" data-klasor-sec="yerelArsiv">Seç</button></span>
       </label>
       <p class="ipucu">Alt klasörler dahil dosya adlarına bakılır. Adı birebir tutan resim internetten önce, benzer adlı olan internette bulunamazsa kullanılır.</p>
-      <label class="alan">Firma çıktıları
+      <label class="alan">Firma arşivi (uygulamanın kopyası, şifreli; KVKK saklama süresi uygulanır)
         <span class="dosya-sec"><input id="firmalar"><button type="button" class="hafif" data-klasor-sec="firmalar">Seç</button></span>
       </label>
+      <label class="alan">Teslim klasörü (müşteriye götürülecek düz SQL / Pro çıktısı)
+        <span class="dosya-sec"><input id="teslim"><button type="button" class="hafif" data-klasor-sec="teslim">Seç</button></span>
+      </label>
+    </fieldset>
+    <fieldset>
+      <legend>Tek Resim: stok resim anahtarları (isteğe bağlı)</legend>
+      <p class="ipucu">Openverse ve Wikimedia Commons anahtarsız çalışır. Pexels / Pixabay için kendi ücretsiz anahtarını girersen onlar da aranır: <a href="https://www.pexels.com/api/" target="_blank">pexels.com/api</a>, <a href="https://pixabay.com/api/docs/" target="_blank">pixabay.com/api/docs</a>.</p>
+      <label class="alan">Pexels API anahtarı <input type="password" id="pexelsAnahtar" autocomplete="off"></label>
+      <label class="alan">Pixabay API anahtarı <input type="password" id="pixabayAnahtar" autocomplete="off"></label>
+    </fieldset>
+    <fieldset>
+      <legend>Veritabanı</legend>
+      <label class="kutu"><input type="checkbox" id="veritabani"> Yerel PostgreSQL veritabanını kullan (ayarlar, şifreli API anahtarları, şifreli günlükler ve imha kaydı)</label>
+      <p class="ipucu">Hiçbir şey kurman gerekmez: ilk açılışta resmi taşınabilir PostgreSQL bir kez indirilir (~390 MB, açılınca ~110 MB), yalnızca bu bilgisayarda (127.0.0.1) çalışır, program kapanınca durur. İndirilemez ya da başlatılamazsa program dosya modunda çalışmaya devam eder; veri kaybolmaz, veritabanı açılınca oraya taşınır. Kapatırsan veritabanındaki kayıtlar silinmez.</p>
+      <div class="sira">
+        <span class="ipucu">Durum: <b id="vt-durum">—</b></span>
+        <button type="button" class="hafif" id="btn-vt-yeniden">Yeniden başlat</button>
+        <button type="button" class="hafif" id="btn-vt-yedek">Yedek al</button>
+      </div>
+      <p class="ipucu" id="vt-mesaj"></p>
     </fieldset>
     <fieldset>
       <legend>Görünüm ve sürüm</legend>
@@ -268,6 +468,13 @@
         <button type="button" class="hafif" id="btn-guncelleme">Güncellemeyi denetle</button>
         <span class="ipucu" id="ayar-surum"></span>
       </div>
+      <div class="sira">
+        <span class="ipucu">Şifreli günlükler (15 gün saklanır)</span>
+        <select id="log-gun" class="log-gun"></select>
+        <button type="button" class="hafif" id="btn-log-coz">Logları aç/çöz</button>
+        <button type="button" class="hafif" id="btn-log-kaydet">.txt olarak kaydet</button>
+      </div>
+      <p class="ipucu" id="log-klasor"></p>
     </fieldset>
     <div class="sira sag">
       <button value="iptal" class="hafif">Vazgeç</button>
@@ -284,5 +491,6 @@
 </dialog>
 
 <script src="app.js"></script>
+<script src="tek.js"></script>
 </body>
 </html>

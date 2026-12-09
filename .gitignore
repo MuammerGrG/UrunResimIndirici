@@ -24,3 +24,7 @@ motor-cikti/
 arayuz/dist/
 arayuz/src/_test.html
 !arayuz/build/
+
+# şifreli günlükler
+log/
+*.log.enc

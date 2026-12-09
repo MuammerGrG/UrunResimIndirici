@@ -316,4 +316,73 @@ public static class Resim
         }
         return ("image/jpeg", Convert.ToBase64String(Jpeg(k, 88)));
     }
+
+    /// <summary>
+    /// Boyut sınırı olan sağlayıcılar (NVIDIA: istek içindeki base64 resim ≈180 000 karakter) için: resim önce
+    /// <paramref name="maks"/> px'e küçültülür, base64 sınırı aşarsa kalite, sonra boyut düşürülerek sığdırılır.
+    /// </summary>
+    public static string SinirliJpegB64(string yol, int maks, int sinirB64)
+    {
+        using var img = Coz(File.ReadAllBytes(yol)) ?? throw new Exception("Resim açılamadı: " + Path.GetFileName(yol));
+        return SinirliJpegB64(img, maks, sinirB64);
+    }
+
+    public static string SinirliJpegB64(SKBitmap img, int maks, int sinirB64)
+    {
+        string son = null;
+        for (int boy = maks; boy >= 256; boy = boy * 3 / 4)
+        {
+            double oran = Math.Min(1.0, Math.Min((double)boy / img.Width, (double)boy / img.Height));
+            int w = Math.Max(1, (int)(img.Width * oran)), h = Math.Max(1, (int)(img.Height * oran));
+            using var k = new SKBitmap(w, h);
+            using (var c = new SKCanvas(k))
+            {
+                c.Clear(SKColors.White);
+                Ciz(c, img, SKRect.Create(0, 0, w, h));
+            }
+            foreach (var q in new[] { 85, 72, 60 })
+            {
+                son = Convert.ToBase64String(Jpeg(k, q));
+                if (son.Length <= sinirB64) return son;
+            }
+        }
+        if (son != null && son.Length <= sinirB64) return son;
+        throw new HataMesaji("Resim, yapay zekâ servisinin boyut sınırına sığdırılamadı.");
+    }
+
+    /// <summary>
+    /// Aday resimleri numaralı tek bir kolaja dizer (soldan sağa, yukarıdan aşağı 1, 2, …). Bir istekte yalnızca
+    /// tek resim alan modeller (NVIDIA Llama 3.2 Vision) için resim kontrolünde kullanılır.
+    /// </summary>
+    public static SKBitmap Kolaj(IList<string> dosyalar, int kare = 320)
+    {
+        int n = Math.Max(1, dosyalar.Count);
+        int sutun = n <= 2 ? n : n <= 4 ? 2 : 3;
+        int satir = (n + sutun - 1) / sutun;
+        const int bosluk = 8;
+        var bmp = new SKBitmap(sutun * (kare + bosluk) + bosluk, satir * (kare + bosluk) + bosluk);
+        using var c = new SKCanvas(bmp);
+        c.Clear(new SKColor(60, 60, 60));
+        using var zemin = new SKPaint { Color = SKColors.White };
+        using var etiketZemin = new SKPaint { Color = new SKColor(200, 0, 0), IsAntialias = true };
+        using var yazi = new SKPaint { Typeface = Yazi(true), TextSize = 44, Color = SKColors.White, IsAntialias = true };
+        for (int i = 0; i < dosyalar.Count; i++)
+        {
+            float x = bosluk + (i % sutun) * (kare + bosluk), y = bosluk + (i / sutun) * (kare + bosluk);
+            c.DrawRect(SKRect.Create(x, y, kare, kare), zemin);
+            SKBitmap img = null;
+            try { img = Coz(File.ReadAllBytes(dosyalar[i])); } catch { }
+            if (img != null)
+                using (img)
+                {
+                    double oran = Math.Min((double)kare / img.Width, (double)kare / img.Height);
+                    float w = (float)(img.Width * oran), h = (float)(img.Height * oran);
+                    Ciz(c, img, SKRect.Create(x + (kare - w) / 2, y + (kare - h) / 2, w, h));
+                }
+            var no = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            c.DrawRoundRect(SKRect.Create(x + 6, y + 6, 30 + 26 * no.Length, 56), 10, 10, etiketZemin);
+            c.DrawText(no, x + 21, y + 50, yazi);
+        }
+        return bmp;
+    }
 }

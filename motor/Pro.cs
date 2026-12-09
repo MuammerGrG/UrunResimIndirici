@@ -454,6 +454,27 @@ public static class Pro
         return new Sonuc(nKat, nUrun, eksik, hedefDb, rKlasor);
     }
 
+    /// <summary>
+    /// Pro (ya da başka bir program) veritabanını açık tutuyor mu? WAL kipinde açık ama boşta bekleyen Pro yazma kilidi
+    /// tutmadığından BEGIN IMMEDIATE geçer; bu yüzden önce boş olmayan -wal / -shm aranır, sonra dosya paylaşımsız
+    /// (FileShare.None) açılmaya çalışılır. Açılamazsa dokunulmaz.
+    /// </summary>
+    internal static void AcikMiDenetle(string dbYolu)
+    {
+        // Boş olmayan -wal: ana dosyaya yazılmamış değişiklik var (Pro açık ya da düzgün kapanmamış) → dokunma
+        var wal = new FileInfo(dbYolu + "-wal");
+        if (wal.Exists && wal.Length > 0) throw new HataMesaji(KilitMesaji);
+        // -shm: salt okunur bir okuyucu kapanınca dolu -shm kalabilir; bu yüzden boyutuna değil, birinin açık
+        // tutup tutmadığına bakılır (çalışan Pro -shm'yi açık tutar). Ana dosya da paylaşımsız açılabilmeli.
+        foreach (var y in new[] { dbYolu + "-shm", dbYolu })
+        {
+            if (!File.Exists(y)) continue;
+            try { using var fs = new FileStream(y, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) { throw new HataMesaji(KilitMesaji); }
+            catch (UnauthorizedAccessException) { throw new HataMesaji("Pro veritabanına yazma izni yok; dokunulmadı."); }
+        }
+    }
+
     /// <summary>Kurulu bir Pro veritabanında yerinde demo temizliği. Yazma kilidi alınır, zaman damgalı yedek
     /// alınır, tek işlemde silinir; öncesinde ve sonrasında integrity_check + foreign_key_check, sonrası bozuksa yedek geri yüklenir.
     /// journal_mode'a dokunulmaz.</summary>
@@ -463,6 +484,7 @@ public static class Pro
         string yedek = null;
         try
         {
+            AcikMiDenetle(dbYolu);          // WAL kipinde boşta bekleyen Pro kilit tutmaz: önce dosyanın açık olup olmadığına bak
             int fkOnce;
             using (var c = new Db(dbYolu))
             {

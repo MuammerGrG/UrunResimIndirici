@@ -106,6 +106,96 @@ public static class Arama
         return puan;
     }
 
+    // ------------------------------------------------------------------ alaka puanı (ucuz, kurala dayalı)
+    // Hazır görsel (stok, çizim, logo, dekupe PNG) siteleri: ürün fotoğrafı yerine filigranlı / çizim resim verir.
+    static readonly string[] StokSite =
+    {
+        "shutterstock", "istockphoto", "istock", "freepik", "dreamstime", "alamy", "depositphotos", "123rf", "vecteezy",
+        "pngtree", "pngwing", "pngegg", "pngimg", "pngitem", "kisspng", "cleanpng", "favpng", "stickpng", "pngfind",
+        "seekpng", "clipart", "vectorstock", "gettyimages", "canstockphoto", "bigstockphoto", "stock.adobe", "adobestock",
+        "pixabay", "flaticon", "iconfinder", "icons8", "craiyon",
+    };
+    // Başlık / adreste geçerse ürün fotoğrafı olmadığını gösteren kelimeler
+    static readonly string[] StokKelime =
+    {
+        "logo", "vector", "vektor", "illustration", "illustrasyon", "icon", "ikon", "clipart", "clip art", "cartoon", "cizim",
+        "png", "transparent", "seffaf", "cutout", "dekupe", "isolated", "mockup", "stock photo", "stok foto", "royalty",
+        "drawing", "sketch", "emoji", "sticker",
+    };
+    static readonly HashSet<string> AlakaBos = new() { "ve", "ile", "and", "the", "with", "adet", "gr", "ml", "lt", "kg", "cl" };
+    static readonly Regex HarfDisi = new("[^a-z0-9]+", RegexOptions.CultureInvariant);
+
+    static string AlakaMetin(string s) => " " + HarfDisi.Replace(Metin.Norm(s ?? ""), " ").Trim() + " ";
+
+    /// <summary>
+    /// Bir arama sonucunun ürünle ne kadar ilgili olduğu (yaklaşık -8 … +6):
+    ///  ürün adının kelimeleri başlık/sayfa adresinde geçiyorsa +4'e kadar; stok/çizim/logo sitesi -4,
+    ///  stok kelimeleri -2'ye kadar; kareye yakın ve en az 300 px resim +2, küçük resim -2.
+    /// </summary>
+    public static int AlakaPuani(IReadOnlyDictionary<string, string> r, string ad)
+    {
+        string Al(string k) => r != null && r.TryGetValue(k, out var v) ? v ?? "" : "";
+        var metin = AlakaMetin(Al("title") + " " + Al("url"));
+        var kelimeler = Py.SplitWs(AlakaMetin(ad)).Where(k => k.Length >= 3 && !AlakaBos.Contains(k)).Distinct().ToList();
+        int puan = 0;
+        if (kelimeler.Count > 0)
+        {
+            // Kelime tam ya da Türkçe ekli halde geçerse ("burger" → "burgerler") eşleşmiş sayılır
+            int eslesen = kelimeler.Count(k => metin.Contains(" " + k + " ") || metin.Contains(" " + k));
+            puan += (int)Math.Round(4.0 * eslesen / kelimeler.Count);
+        }
+        var adresler = Py.Lower(Al("image") + " " + Al("url") + " " + Al("source"));
+        if (StokSite.Any(adresler.Contains)) puan -= 4;
+        var stokMetin = AlakaMetin(Al("title") + " " + Al("url") + " " + Al("image"));
+        puan -= Math.Min(2, StokKelime.Count(k => stokMetin.Contains(" " + k + " ")));
+        int w = SayiAl(Al("width")), h = SayiAl(Al("height"));
+        if (w > 0 && h > 0)
+        {
+            double oran = (double)w / h;
+            if (Math.Min(w, h) < 300) puan -= 2;
+            else if (oran >= 0.75 && oran <= 1.34) puan += 2;
+            else if (oran >= 0.6 && oran <= 1.7) puan += 1;
+        }
+        return puan;
+    }
+
+    /// <summary>İlk aramanın en iyi sonucu bu puanın altındaysa ikinci bir arama cümlesi denenir.</summary>
+    public const int DusukAlaka = 3;
+
+    /// <summary>İlk arama zayıf kalırsa denenecek ikinci arama cümlesi (yemek: "porsiyon"/"tabak", diğer: "ürün").</summary>
+    public static string IkinciSorgu(string sorgu, bool yemek)
+    {
+        var n = AlakaMetin(sorgu);
+        if (yemek) return n.Contains(" porsiyon ") ? $"{sorgu} tabak" : $"{sorgu} porsiyon";
+        return n.Contains(" urun ") ? $"{sorgu} fotoğraf" : $"{sorgu} ürün";
+    }
+
+    /// <summary>Sonuçları eski sıralama puanı + alaka puanıyla sıralar (eski elemeler aynen kalır).</summary>
+    static List<Dictionary<string, string>> AlakayaGoreSirala(List<Dictionary<string, string>> sonuc, string ad, bool yemek) =>
+        sonuc.Select((r, i) => (p: Puan(r, ad) + (yemek ? YemekPuani(r) : 0), a: AlakaPuani(r, ad), i, r)).Where(x => x.p >= 0)
+            .OrderByDescending(x => x.p + x.a).ThenBy(x => x.i).Select(x => x.r).ToList();
+
+    /// <summary>
+    /// Ürün için aday resimler: önce normal arama; en iyi sonucun alaka puanı düşükse ikinci arama cümlesi de
+    /// denenir ve iki sonuç birleştirilip yeniden sıralanır.
+    /// </summary>
+    static async Task<List<Dictionary<string, string>>> Adaylar(string sorgu, int adet, Action<string> log, string ad, CancellationToken t, bool yemek)
+    {
+        var sonuc = await ResimAra(sorgu, adet, log, ad, t, yemek);
+        int enIyi = sonuc.Count == 0 ? int.MinValue : sonuc.Take(5).Max(r => AlakaPuani(r, ad));
+        if (enIyi >= DusukAlaka) return sonuc;
+        var ikinci = IkinciSorgu(sorgu, yemek);
+        log($"     (sonuçlar zayıf, bir de \"{ikinci}\" aranıyor)");
+        List<Dictionary<string, string>> ek;
+        try { ek = await ResimAra(ikinci, adet, log, ad, t, yemek); }
+        catch (Exception e) when (e is not OperationCanceledException || !t.IsCancellationRequested) { return sonuc; }
+        var gorulen = new HashSet<string>(StringComparer.Ordinal);
+        var birlesik = new List<Dictionary<string, string>>();
+        foreach (var r in sonuc.Concat(ek))
+            if (gorulen.Add(r.GetValueOrDefault("image") ?? "")) birlesik.Add(r);
+        return AlakayaGoreSirala(birlesik, ad, yemek);
+    }
+
     // ------------------------------------------------------------------ arama motorları
     static async Task<string> MetinAl(string url, CancellationToken t, int sn = 20, string referer = null, bool json = false)
     {
@@ -245,9 +335,7 @@ public static class Arama
             log($"   Arama sonuç vermedi ({string.Join(", ", hatalar)}).");
             return sonuc;
         }
-        if (ad != null)
-            sonuc = sonuc.Select((r, i) => (p: Puan(r, ad) + (yemek ? YemekPuani(r) : 0), i, r)).Where(x => x.p >= 0)
-                .OrderByDescending(x => x.p).ThenBy(x => x.i).Select(x => x.r).ToList();
+        if (ad != null) sonuc = AlakayaGoreSirala(sonuc, ad, yemek);
         return sonuc;
     }
 
@@ -415,7 +503,7 @@ public static class Arama
         int tur = 0;
         try
         {
-            foreach (var r in await ResimAra(sorgu, adet, log, ad, t, yemek))
+            foreach (var r in await Adaylar(sorgu, adet, log, ad, t, yemek))
             {
                 if (kaydedilen >= adet || tur >= 3) break;
                 var url = r.GetValueOrDefault("image");
