@@ -44,6 +44,7 @@ public static class Program
         _cikis = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = false, NewLine = "\n" };
         var giris = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         Gonder(new { olay = "hazir", surum = Surum });
+        Gunluk.Yaz($"Motor v{Surum} başladı");
         var gorevler = new List<Task>();
         string satir;
         while ((satir = await giris.ReadLineAsync()) != null)
@@ -89,9 +90,10 @@ public static class Program
             Gonder(new { id, tamam = false, hata = "İşlem durduruldu.", kod = "iptal" });
         }
         catch (Yapay.AnahtarHatasi e) { Gonder(new { id, tamam = false, hata = e.Message, kod = "anahtar" }); }
-        catch (HataMesaji e) { Gonder(new { id, tamam = false, hata = e.Message, kod = "" }); }
+        catch (HataMesaji e) { Gunluk.Yaz($"HATA ({komut}): {e.Message}"); Gonder(new { id, tamam = false, hata = e.Message, kod = "" }); }
         catch (Exception e)
         {
+            Gunluk.Yaz($"HATA ({komut}): {e}");
             var m = e is IOException or UnauthorizedAccessException ? e.Message : $"{e.GetType().Name}: {e.Message}";
             Gonder(new { id, tamam = false, hata = m, kod = "", ayrinti = e.ToString() });
         }
@@ -108,7 +110,11 @@ public sealed class Is
     public readonly long Id;
     public readonly CancellationToken T;
     public Is(long id, CancellationToken t) { Id = id; T = t; }
-    public void Log(string m) => Program.Gonder(new { olay = "log", id = Id, metin = m });
+    public void Log(string m)
+    {
+        Gunluk.Yaz(m);
+        Program.Gonder(new { olay = "log", id = Id, metin = m });
+    }
     public void Olay(string ad, JsonObject veri)
     {
         veri["olay"] = ad;
