@@ -241,6 +241,40 @@ public static class Resim
         return true;
     }
 
+    /// <summary>PDF'lerin sayfalarını JPEG'e çevirir (PDF okuyamayan Groq / Mistral / Ollama için); resimler aynen kalır.</summary>
+    public static List<string> PdfleriAc(IEnumerable<string> dosyalar, int maksSayfa = 6)
+    {
+        var sonuc = new List<string>();
+        foreach (var d in dosyalar)
+        {
+            if (!d.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) { sonuc.Add(d); continue; }
+            var klasor = Path.Combine(Path.GetTempPath(), "menu_pdf_" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(klasor);
+            int n = 0;
+            try
+            {
+#pragma warning disable CA1416
+                foreach (var sayfa in PDFtoImage.Conversion.ToImages(File.ReadAllBytes(d), options: new PDFtoImage.RenderOptions(Dpi: 150)))
+#pragma warning restore CA1416
+                {
+                    using (sayfa)
+                    {
+                        if (n >= maksSayfa) break;
+                        var yol = Path.Combine(klasor, $"sayfa{++n}.jpg");
+                        File.WriteAllBytes(yol, Jpeg(sayfa, 88));
+                        sonuc.Add(yol);
+                    }
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                throw new HataMesaji($"PDF açılamadı ({Path.GetFileName(d)}): {e.Message}");
+            }
+            if (n == 0) throw new HataMesaji($"PDF'de sayfa yok: {Path.GetFileName(d)}");
+        }
+        return sonuc;
+    }
+
     /// <summary>Yapay zekâya gönderilecek dosya: resimler küçültülüp JPEG, PDF olduğu gibi.</summary>
     public static (string mime, string b64) DosyaHazirla(string yol, int maks = 1600)
     {

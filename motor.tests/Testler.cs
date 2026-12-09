@@ -528,3 +528,32 @@ public class KatalogTestleri
         Assert.True(Metin.YemekListesiMi(Metin.ListeyiAyristir(normal)));
     }
 }
+
+public class PdfTestleri
+{
+    [Fact]
+    public void PdfSayfalariResimOlur()
+    {
+        var tmp = Fx.GeciciKlasor();
+        var pdf = Path.Combine(tmp, "menu.pdf");
+        using (var akis = File.Create(pdf))
+        using (var belge = SkiaSharp.SKDocument.CreatePdf(akis))
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var c = belge.BeginPage(595, 842);
+                c.Clear(SkiaSharp.SKColors.White);
+                using var p = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.Black, TextSize = 40 };
+                c.DrawText($"Menü sayfa {i + 1}", 60, 100, p);
+                belge.EndPage();
+            }
+            belge.Close();
+        }
+        var sayfalar = Resim.PdfleriAc(new[] { pdf, "x.jpg" });
+        Assert.Equal(3, sayfalar.Count);
+        Assert.Equal("x.jpg", sayfalar[2]);
+        using var b = SkiaSharp.SKBitmap.Decode(sayfalar[0]);
+        Assert.True(b.Width > 1000);
+        Directory.Delete(tmp, true);
+    }
+}

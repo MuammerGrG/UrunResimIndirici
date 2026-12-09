@@ -112,6 +112,9 @@ SADECE şu JSON'u döndür:
     public static readonly string[] GemmaYedek = { "gemma-4-31b-it", "gemma-4-26b-a4b-it" };
     public const string GroqModel = "qwen/qwen3.8-27b";
     public const int GroqResimSiniri = 3;
+    static readonly HashSet<string> UcretsizKapali = new();
+    const string UcretsizKapaliMesaj = "Bu Gemini anahtarının Google projesinde ücretsiz kullanım kapalı (Google ödeme istiyor). " +
+        "Kişisel bir Gmail hesabıyla aistudio.google.com/apikey adresinden yeni anahtar al; bu arada Groq kullanılıyor.";
     public const string OllamaModel = "qwen2.5vl:7b";
     public const string OllamaUrl = "http://localhost:11434";
     static readonly HashSet<string> GeminiKapali = new();
@@ -277,6 +280,7 @@ SADECE şu JSON'u döndür:
             parcalar.Add(new JsonObject { ["inline_data"] = new JsonObject { ["mime_type"] = mime, ["data"] = veri } });
         }
         parcalar.Add(new JsonObject { ["text"] = istem });
+        lock (UcretsizKapali) if (UcretsizKapali.Contains(anahtar)) throw new HataMesaji(UcretsizKapaliMesaj);
         log("   Uygun Gemini modelleri soruluyor...");
         var modeller = new List<string>(await GeminiModelleri(anahtar, t));
         if (!string.IsNullOrWhiteSpace(modelTercih)) { modeller.Remove(modelTercih.Trim()); modeller.Insert(0, modelTercih.Trim()); }
@@ -347,6 +351,11 @@ SADECE şu JSON'u döndür:
                     log($"   ({model} bu düşünme ayarını desteklemiyor, bir sonrakiyle deneniyor)");
                     continue;
                 }
+                if (c.kod == 403 && hamK.Contains("free tier is not available"))
+                {
+                    lock (UcretsizKapali) UcretsizKapali.Add(anahtar);
+                    throw new HataMesaji(UcretsizKapaliMesaj);
+                }
                 if (c.kod is 400 or 401 or 403 && c.ham.Contains("API key"))
                     throw new AnahtarHatasi("Gemini anahtarı geçersiz — Ayarlar'dan yeniden gir.");
                 if (c.kod == 404)
@@ -403,10 +412,8 @@ SADECE şu JSON'u döndür:
         bool jsonMod = false, int resimBoyu = 1600)
     {
         var icerik = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = istem });
-        foreach (var g in grup)
+        foreach (var g in Resim.PdfleriAc(grup))
         {
-            if (g.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
-                throw new HataMesaji("Yedek model (Mistral) PDF okuyamaz; menüyü resim olarak ver.");
             icerik.Add(new JsonObject { ["type"] = "image_url", ["image_url"] = "data:image/jpeg;base64," + Resim.DosyaHazirla(g, resimBoyu).b64 });
         }
         var hatalar = new List<string>();
@@ -495,11 +502,15 @@ SADECE şu JSON'u döndür:
     static readonly Regex Dusunce = new(@"<think>.*?</think>", RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
     public static async Task<string> Groq(IList<string> grup, string anahtar, string istem, Action<string> log, CancellationToken t,
-        bool jsonMod = false)
+        bool jsonMod = false, int maksCikti = 6000)
     {
-        if (grup.Any(g => g.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
-            throw new HataMesaji("Groq PDF okuyamaz; menüyü resim (jpg/png) olarak ver.");
-        int boy = 1536;
+        grup = Resim.PdfleriAc(grup);
+        if (grup.Count > GroqResimSiniri) throw new HataMesaji($"Groq bir istekte en fazla {GroqResimSiniri} resim alır.");
+        int boy = 1280;
+        // Ücretsiz Groq dakikada 8000 jeton sayar; istenen cevap uzunluğu da buna dahil (yoksa HTTP 413)
+        int girdi = istem.Length / 3 + grup.Count * 1100 + 200;
+        if (girdi > 7000) throw new HataMesaji("Groq için metin çok uzun (ücretsiz sınır dakikada 8000 jeton).");
+        int cikti = Math.Clamp(7700 - girdi, 512, maksCikti);
         bool dusunmeAyari = true, jsonAyari = jsonMod;
         for (int deneme = 0; deneme < 5; deneme++)
         {
@@ -512,7 +523,7 @@ SADECE şu JSON'u döndür:
                 });
             var govde = new JsonObject
             {
-                ["model"] = GroqModel, ["temperature"] = 0.1, ["max_completion_tokens"] = 16384,
+                ["model"] = GroqModel, ["temperature"] = 0.1, ["max_completion_tokens"] = cikti,
                 ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = icerik }),
             };
             if (dusunmeAyari) govde["reasoning_effort"] = "none";
@@ -552,7 +563,12 @@ SADECE şu JSON'u döndür:
                 if (kod is 401 or 403) throw new AnahtarHatasi("Groq anahtarı geçersiz — Ayarlar'dan yeniden gir.");
                 if (kod == 400 && dusunmeAyari && hamK.Contains("reasoning")) { dusunmeAyari = false; continue; }
                 if (kod == 400 && jsonAyari && (hamK.Contains("json") || hamK.Contains("response_format"))) { jsonAyari = false; continue; }
-                if ((kod == 413 || (kod == 400 && (hamK.Contains("too large") || hamK.Contains("size")))) && boy > 800) { boy = boy * 2 / 3; continue; }
+                if (kod == 413 || (kod == 400 && (hamK.Contains("too large") || hamK.Contains("size"))))
+                {
+                    if (cikti > 1024) { cikti = cikti * 2 / 3; continue; }
+                    if (boy > 700) { boy = boy * 2 / 3; continue; }
+                    throw new HataMesaji("Groq: istek ücretsiz sınır için çok büyük");
+                }
                 if (kod == 429 || kod >= 500)
                 {
                     var bekle = 6 * (deneme + 1);
@@ -574,9 +590,8 @@ SADECE şu JSON'u döndür:
     public static async Task<string> Ollama(IList<string> grup, string model, string istem, CancellationToken t)
     {
         var resimler = new JsonArray();
-        foreach (var g in grup)
+        foreach (var g in Resim.PdfleriAc(grup))
         {
-            if (g.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) throw new HataMesaji("Ollama PDF okuyamaz; menüyü resim (jpg/png) olarak ver.");
             resimler.Add(Resim.DosyaHazirla(g).b64);
         }
         var govde = new JsonObject
@@ -632,10 +647,11 @@ SADECE şu JSON'u döndür:
             () => Gemini(grup, s.GeminiAnahtar, s.Model, istem, log, t),
             async () =>
             {
-                if (grup.Count <= GroqResimSiniri) return await Groq(grup, s.GroqAnahtar, istem, log, t);
+                var sayfalar = Resim.PdfleriAc(grup);
+                if (sayfalar.Count <= 1) return await Groq(sayfalar, s.GroqAnahtar, istem, log, t);
                 var parca = new List<string>();
-                for (int i = 0; i < grup.Count; i += GroqResimSiniri)
-                    parca.Add((await Groq(grup.Skip(i).Take(GroqResimSiniri).ToList(), s.GroqAnahtar, istem, log, t)).Trim());
+                foreach (var sayfa in sayfalar)
+                    parca.Add((await Groq(new[] { sayfa }, s.GroqAnahtar, istem, log, t)).Trim());
                 return string.Join("\n\n", parca);
             },
             () => Mistral(grup, s.MistralAnahtar, istem, log, t));
@@ -722,7 +738,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         }
         Action<string> sessiz = _ => { };
         var sira = new List<Func<Task<int>>>();
-        if (!string.IsNullOrWhiteSpace(s.GroqAnahtar)) sira.Add(async () => Coz(await Groq(dosyalar, s.GroqAnahtar, istem, sessiz, t, jsonMod: true)));
+        if (!string.IsNullOrWhiteSpace(s.GroqAnahtar)) sira.Add(async () => Coz(await Groq(dosyalar, s.GroqAnahtar, istem, sessiz, t, jsonMod: true, maksCikti: 200)));
         if (!string.IsNullOrWhiteSpace(s.GeminiAnahtar)) sira.Add(async () => Coz(await Gemini(dosyalar, s.GeminiAnahtar, s.Model, istem, sessiz, t, jsonMod: true, resimBoyu: 512)));
         if (!string.IsNullOrWhiteSpace(s.MistralAnahtar)) sira.Add(async () => Coz(await Mistral(dosyalar, s.MistralAnahtar, istem, sessiz, t, jsonMod: true, resimBoyu: 512)));
         foreach (var f in sira)
@@ -909,9 +925,10 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
                 log("   (Groq ile broşür fotoğrafları kesilmez, resimler internetten bulunur)");
                 var birlesik = new JsonObject { ["urunler"] = new JsonArray(), ["odeme"] = new JsonArray(), ["farklar"] = new JsonArray() };
                 var gorulen = new HashSet<string>();
-                for (int i = 0; i < ilk6.Count; i += GroqResimSiniri)
+                var sayfalar = Resim.PdfleriAc(ilk6);
+                for (int i = 0; i < sayfalar.Count; i++)
                 {
-                    var grup = ilk6.Skip(i).Take(GroqResimSiniri).ToList();
+                    var grup = new List<string> { sayfalar[i] };
                     var ist = BirlesikPrompt.Replace("{n}", grup.Count.ToString()).Replace("{liste_notu}", listeNotu);
                     if (JsonCoz(await Groq(grup, s.GroqAnahtar, ist, log, t, jsonMod: true)) is not JsonObject v) continue;
                     if (v["urunler"] is JsonArray us)
