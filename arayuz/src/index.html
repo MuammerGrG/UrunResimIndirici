@@ -53,7 +53,7 @@
         <span>Firma</span>
         <input id="firma" placeholder="Boşsa SQL / Pro dosyasındaki firma adı kullanılır" autocomplete="off">
       </label>
-      <button class="hafif" id="btn-firma-klasor" title="Bu firmanın çıktı klasörünü aç">Firma klasörü</button>
+      <button class="hafif" id="btn-firma-klasor" title="Bu firmanın teslim (düz çıktı) klasörünü aç">Teslim klasörü</button>
       <div class="guncelleme" id="guncelleme" hidden></div>
     </header>
 
@@ -193,7 +193,7 @@
             </div>
           </div>
           <div class="sonuc" id="sonuc" aria-live="polite">
-            <p class="bos">Çıktı, firma klasörüne kaydedilir. Resimler indirilmeden de oluşturulabilir; resmi olmayan ürünler resimsiz yazılır.</p>
+            <p class="bos">Çıktı, teslim klasörüne kaydedilir (firma arşivindeki kopyası şifrelenir). Resimler indirilmeden de oluşturulabilir; resmi olmayan ürünler resimsiz yazılır.</p>
           </div>
         </div>
       </section>
@@ -252,7 +252,7 @@
             <button class="birincil" id="btn-temizle" disabled>Seçilenleri temizle</button>
           </div>
         </div>
-        <p class="aciklama">Önceki firmadan kalan SQL / Pro çıktıları, Excel ve liste dosyaları ile geçici menü klasörleri. Ortak resim kütüphanesi, POS programının canlı veritabanı (-wal / -shm dosyaları dahil) ve yedekleri hiçbir zaman listelenmez. Windows'ta silinenler Geri Dönüşüm Kutusu'na gider.</p>
+        <p class="aciklama">Önceki firmadan kalan şifreli arşiv dosyaları, SQL / Pro çıktıları, Excel ve liste dosyaları ile geçici menü klasörleri. Ortak resim kütüphanesi, POS programının canlı veritabanı (-wal / -shm dosyaları dahil) ve yedekleri hiçbir zaman listelenmez. Windows'ta silinenler Geri Dönüşüm Kutusu'na gider.</p>
         <div class="kart">
           <div class="sira">
             <label class="kutu"><input type="checkbox" id="temizlik-hepsi"> Tümünü seç</label>
@@ -264,6 +264,24 @@
               <tbody id="temizlik-liste"></tbody>
             </table>
           </div>
+        </div>
+        <div class="kart kvkk-kart">
+          <div class="baslik-sira">
+            <h2>KVKK: firma arşivleri</h2>
+            <div class="sira">
+              <label>Saklama süresi <input type="number" id="kvkkGun" min="1" max="180" step="1" class="kisa"> gün</label>
+              <button class="hafif" id="btn-kvkk-kayit">İmha kaydı</button>
+              <button class="tehlike" id="btn-kvkk-suresi-dolan">Süresi dolanları şimdi imha et</button>
+            </div>
+          </div>
+          <p class="ipucu">Müşteri veritabanı ve SQL kopyaları firma arşivinde şifreli (AES-GCM, anahtar Windows hesabına bağlı) tutulur. Son işten sonra saklama süresi (en fazla 180 gün) dolunca açılışta kişisel veriler geri dönüşsüz imha edilir; kategoriler, ürünler, fiyatlar, porsiyonlar, opsiyonlar ve resimler kalır. Teslim klasörüne ve POS programının canlı veritabanına dokunulmaz.</p>
+          <div class="temizlik-kutu">
+            <table class="temizlik-tablo">
+              <thead><tr><th>Firma</th><th>Son iş</th><th>Kalan</th><th>Dosyalar</th><th></th></tr></thead>
+              <tbody id="kvkk-liste"></tbody>
+            </table>
+          </div>
+          <pre id="kvkk-kayit" class="kvkk-kayit" hidden></pre>
         </div>
       </section>
     </main>
@@ -325,8 +343,11 @@
         <span class="dosya-sec"><input id="yerelArsiv" placeholder="Elindeki menü resimleri klasörü"><button type="button" class="hafif" data-klasor-sec="yerelArsiv">Seç</button></span>
       </label>
       <p class="ipucu">Alt klasörler dahil dosya adlarına bakılır. Adı birebir tutan resim internetten önce, benzer adlı olan internette bulunamazsa kullanılır.</p>
-      <label class="alan">Firma çıktıları
+      <label class="alan">Firma arşivi (uygulamanın kopyası, şifreli; KVKK saklama süresi uygulanır)
         <span class="dosya-sec"><input id="firmalar"><button type="button" class="hafif" data-klasor-sec="firmalar">Seç</button></span>
+      </label>
+      <label class="alan">Teslim klasörü (müşteriye götürülecek düz SQL / Pro çıktısı)
+        <span class="dosya-sec"><input id="teslim"><button type="button" class="hafif" data-klasor-sec="teslim">Seç</button></span>
       </label>
     </fieldset>
     <fieldset>

@@ -28,7 +28,6 @@ contextBridge.exposeInMainWorld('api', {
     var: (y) => ipcRenderer.invoke('dosya:var', y),
     klasorMu: (y) => ipcRenderer.invoke('dosya:klasorMu', y),
     goster: (y) => ipcRenderer.invoke('dosya:goster', y),
-    logAc: () => ipcRenderer.invoke('dosya:logAc'),
     uygulamaylaAc: (y) => ipcRenderer.invoke('dosya:uygulamaylaAc', y),
     yolu: (f) => webUtils.getPathForFile(f),
   },

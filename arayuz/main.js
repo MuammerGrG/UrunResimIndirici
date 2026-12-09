@@ -16,14 +16,24 @@ const belgeler = () => path.join(app.getPath('documents'), 'UrunResimIndirici');
 const VARSAYILAN = () => ({
   saglayici: 'gemini', geminiAnahtar: '', groqAnahtar: '', mistralAnahtar: '', model: '', ollamaModel: '',
   cikti: path.join(belgeler(), 'Urun_Resimleri'), yerelArsiv: '', firmalar: path.join(belgeler(), 'Firmalar'),
+  // Teslim klasörü: POS çıktısının DÜZ (şifresiz) kopyası buraya yazılır. Firmalar klasöründeki arşiv kopyası şifrelidir (KVKK).
+  teslim: path.join(belgeler(), 'Teslim'), kvkkGun: 15,
   ek: '', adet: 1, klasorArama: false, otomatikCikti: true,
   ciktiModu: 'sql', sql: '', satisSql: '', proDb: '', proKullanici: os.userInfo().username || '',
   proOpsiyonlar: 'Soğanlı, Soğansız, Domatesli, Domatessiz, Marullu, Marulsuz, Soslu, Sossuz, Patatesli, Patatessiz, Turşulu, Turşusuz, Mayonezli, Mayonezsiz, Ketçaplı, Ketçapsız, Acılı, Acısız',
   proIcecekOpsiyon: false, proDemoTemizle: true, fiyat: 1, kdv: 10, seviye: 1, sutunlar: null,
   tema: 'sistem', eskiAktarildi: false,
   // Müzik İndirici
-  muzikKlasor: path.join(app.getPath('music'), 'UrunResimIndirici'), muzikKalite: '320', muzikAdet: 100, muzikUlke: 'TR', muzikSanatciKlasoru: true,
+  muzikKlasor: muzikVarsayilan(), muzikKalite: '320', muzikAdet: 100, muzikUlke: 'TR', muzikSanatciKlasoru: true,
 });
+// Eski Müzik İndirici (Python) şarkıları Müzik\MuzikIndirici\music altına indiriyordu; varsa aynı yerden devam edilir
+// (mükerrer kontrolü eski dosyaları da tanır).
+function muzikVarsayilan() {
+  const muzik = app.getPath('music');
+  const eski = path.join(muzik, 'MuzikIndirici', 'music');
+  try { if (fs.statSync(eski).isDirectory()) return eski; } catch { /* yok */ }
+  return path.join(muzik, 'UrunResimIndirici');
+}
 let ayar = VARSAYILAN();
 
 function ayarOku() {
@@ -95,12 +105,12 @@ async function eskiyiOtomatikBul() {
 }
 
 // ------------------------------------------------------------------ log dosyası
-const logYolu = () => path.join(app.getPath('userData'), 'son_log.txt');
+// KVKK: düz metin son_log.txt artık yazılmaz (eskisi açılışta silinir); tüm loglar maskelenip şifreli günlüğe gider.
+const eskiLogYolu = () => path.join(app.getPath('userData'), 'son_log.txt');
 // Şifreli günlüğün klasörü: kurulum klasörü\log (yazılamazsa %LOCALAPPDATA%\UrunResimIndirici\log)
 const logKlasoruAday = () => path.join(app.isPackaged ? path.dirname(process.execPath) : __dirname, 'log');
 function logDosya(m, sifreli = true) {
   if (sifreli) gunluk.yaz(m);   // motorun kendi log olayları motor tarafında zaten şifreli yazılır
-  try { fs.appendFileSync(logYolu(), new Date().toTimeString().slice(0, 8) + ' ' + m + '\n', 'utf8'); } catch { /* */ }
 }
 
 // ------------------------------------------------------------------ motor
@@ -116,7 +126,7 @@ function motorBaslat() {
   motor.tampon = '';
   let hazirCoz;
   motor.hazir = new Promise((c) => { hazirCoz = c; });
-  const s = spawn(yol, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LOG_KLASORU: gunluk.klasor() || logKlasoruAday() } });
+  const s = spawn(yol, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LOG_KLASORU: gunluk.klasor() || logKlasoruAday(), VERI_KLASORU: app.getPath('userData') } });
   motor.surec = s;
   s.stdout.setEncoding('utf8');
   s.stdout.on('data', (parca) => {
@@ -146,15 +156,23 @@ function motorBaslat() {
   });
   s.stderr.setEncoding('utf8');
   s.stderr.on('data', (d) => logDosya('motor hata: ' + d));
+  // Motor kapandıysa stdin'e yazmak EPIPE verir: yakalanmazsa ana süreç düşer
+  s.stdin.on('error', (e) => logDosya('Motor girişine yazılamadı: ' + e.message));
+  const bekleyenleriReddet = (hata) => {
+    for (const b of motor.bekleyen.values()) b.reddet({ hata, kod: 'motor' });
+    motor.bekleyen.clear();
+  };
   s.on('error', (e) => {
     logDosya('Motor başlatılamadı: ' + e.message);
+    if (motor.surec === s) motor.surec = null;   // bir sonraki istekte yeniden denenir
     hazirCoz({ hata: e.message });
+    bekleyenleriReddet('Motor başlatılamadı: ' + e.message);
   });
   s.on('exit', (kod) => {
     logDosya('Motor kapandı: ' + kod);
-    for (const b of motor.bekleyen.values()) b.reddet({ hata: 'Motor beklenmedik şekilde kapandı; işlemi tekrar başlat.', kod: 'motor' });
-    motor.bekleyen.clear();
-    motor.surec = null;
+    hazirCoz({ hata: 'Motor kapandı' });          // hazır olmasını bekleyen istekler asılı kalmasın
+    bekleyenleriReddet('Motor beklenmedik şekilde kapandı; işlemi tekrar başlat.');
+    if (motor.surec === s) motor.surec = null;
   });
 }
 
@@ -167,7 +185,9 @@ async function motorGonder(komut, arg, id, geri) {
     if (h && h.hata) throw { hata: 'Motor başlatılamadı: ' + h.hata, kod: 'motor' };
     if (!motor.surec) throw { hata: 'Motor çalışmıyor; işlemi tekrar başlat.', kod: 'motor' };
     motor.bekleyen.set(id, geri);
-    motor.surec.stdin.write(JSON.stringify({ id, komut, arg }) + '\n');
+    motor.surec.stdin.write(JSON.stringify({ id, komut, arg }) + '\n', (h) => {
+      if (h && motor.bekleyen.delete(id)) geri.reddet({ hata: 'Motora istek gönderilemedi: ' + h.message, kod: 'motor' });
+    });
   } catch (h) {
     motor.bekleyen.delete(id);
     geri.reddet(h && h.hata ? h : { hata: String(h?.message || h), kod: 'motor' });
@@ -270,7 +290,7 @@ function ipc() {
     return { alindi: true, id: i };
   });
   ipcMain.handle('motor:yeniId', () => ++sayac);
-  ipcMain.handle('motor:iptal', (_e, id) => { motor.surec?.stdin.write(JSON.stringify({ id: 0, komut: 'iptal', arg: { id } }) + '\n'); });
+  ipcMain.handle('motor:iptal', (_e, id) => { try { motor.surec?.stdin.write(JSON.stringify({ id: 0, komut: 'iptal', arg: { id } }) + '\n'); } catch { /* */ } });
 
   ipcMain.handle('dosya:ac', async (_e, s = {}) => {
     const r = await dialog.showOpenDialog(pencere, { title: s.baslik, defaultPath: s.yol || undefined, filters: s.filtre, properties: s.ozellik || ['openFile'] });
@@ -290,7 +310,6 @@ function ipc() {
     else if (fs.existsSync(y)) shell.showItemInFolder(y);
     else { fs.mkdirSync(y, { recursive: true }); shell.openPath(y); }
   });
-  ipcMain.handle('dosya:logAc', () => shell.openPath(logYolu()));
   ipcMain.handle('dosya:uygulamaylaAc', (_e, y) => { if (y && fs.existsSync(y)) return shell.openPath(y); return 'yok'; });
   ipcMain.handle('yol:gecici', (_e, ad) => path.join(os.tmpdir(), path.basename(String(ad || 'dosya.txt'))));
   ipcMain.handle('yol:birlestir', (_e, ...p) => path.join(...p));
@@ -313,7 +332,7 @@ else {
     gunluk.kur(logKlasoruAday());
     ayarOku();
     gunluk.yaz(`Ürün Resim İndirici v${app.getVersion()} açıldı`);
-    try { fs.writeFileSync(logYolu(), `Ürün Resim İndirici v${app.getVersion()}  ${new Date().toLocaleString('tr-TR')}\n`, 'utf8'); } catch { /* */ }
+    try { fs.rmSync(eskiLogYolu(), { force: true }); } catch { /* */ }   // eski sürümlerin düz logu
     nativeTheme.themeSource = ayar.tema === 'koyu' ? 'dark' : ayar.tema === 'acik' ? 'light' : 'system';
     // Galerideki resimler: resim://yerel/<kodlanmış tam yol>  → dosya doğrudan okunur
     protocol.handle('resim', async (istek) => {

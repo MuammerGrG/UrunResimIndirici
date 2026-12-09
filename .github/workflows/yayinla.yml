@@ -87,6 +87,22 @@ jobs:
           "Kurulan: $exe" | Tee-Object -FilePath derle.txt -Append
           $motor = Join-Path (Split-Path $exe) "resources\motor\Motor.exe"
           if (-not (Test-Path $motor)) { "Motor kurulumda yok" | Tee-Object -FilePath derle.txt -Append; exit 1 }
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          # Günlük artık yalnızca şifreli (KVKK): bugünün dosyası motorun log_coz komutuyla çözülür
+          function GunlukOku {
+            $gun = Get-Date -Format "yyyy-MM-dd"
+            $metin = ""
+            foreach ($k in @((Join-Path (Split-Path $exe) "log"), (Join-Path $env:LOCALAPPDATA "UrunResimIndirici\log"))) {
+              $d = Join-Path $k "$gun.log.enc"
+              if (-not (Test-Path $d)) { continue }
+              $istek = @{ id = 1; komut = "log_coz"; arg = @{ dosya = $d } } | ConvertTo-Json -Compress
+              $env:MOTOR_BEKLE = "1"
+              $c = $istek | & $motor 2>$null | Where-Object { $_ -match '"tamam":true' } | Select-Object -First 1
+              Remove-Item Env:MOTOR_BEKLE
+              if ($c) { $metin += "[$d]`n" + ($c | ConvertFrom-Json).sonuc.metin }
+            }
+            return $metin
+          }
           $p = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 12
           $calisiyor = -not $p.HasExited
@@ -97,9 +113,11 @@ jobs:
           [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\ekran.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Get-Process | Where-Object { $_.ProcessName -match "^(Motor|UrunResim)$" } | Format-Table ProcessName, Id | Out-String | Tee-Object -FilePath derle.txt -Append
-          $log = Join-Path $env:APPDATA "Ürün Resim İndirici\son_log.txt"
-          if (Test-Path $log) { Get-Content $log | Tee-Object -FilePath derle.txt -Append }
+          $sonLog = Join-Path $env:APPDATA "Ürün Resim İndirici\son_log.txt"
+          "Düz son_log.txt yok: $(-not (Test-Path $sonLog))" | Tee-Object -FilePath derle.txt -Append
           Get-Process | Where-Object { $_.ProcessName -match "^(Motor|UrunResim)$" } | Stop-Process -Force
+          Start-Sleep -Seconds 1
+          (GunlukOku) | Tee-Object -FilePath derle.txt -Append
           if (-not $calisiyor) { exit 1 }
           # Galeri resim gösterimi (Türkçe yol)
           $klasor = Join-Path $env:TEMP "Deneme İçecekler"
@@ -112,7 +130,8 @@ jobs:
           Start-Sleep -Seconds 10
           Get-Process | Where-Object { $_.ProcessName -match "^(Motor|UrunResim)$" } | Stop-Process -Force
           Remove-Item Env:RESIM_DENEME
-          $satir = Get-Content $log | Select-String "RESIM_DENEME"
+          Start-Sleep -Seconds 1
+          $satir = (GunlukOku) -split "`n" | Select-String "RESIM_DENEME"
           "Galeri resmi: $satir" | Tee-Object -FilePath derle.txt -Append
           if (-not ($satir -match "genislik=600")) { exit 1 }
           # İnternet resim araması (bilgi amaçlı; ağ yüzünden başarısız olabilir)

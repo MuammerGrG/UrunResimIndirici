@@ -13,7 +13,7 @@ const D = {
   odeme: [],
   basliksiz: false,
   galeri: new Map(),     // "yol/ad" → {durum, resim}
-  is: null,              // süren uzun işlem {id, ad}
+  isler: new Map(),      // süren uzun işlemler: id → ad (ekleme sırasıyla; Durdur en sonuncuyu durdurur)
   ciktiOk: false,
 };
 
@@ -92,20 +92,18 @@ async function motor(komut, arg = {}, { ad, sessiz } = {}) {
   }
 }
 
-function mesgulBasla(id, ad) {
-  D.is = { id, ad };
-  $('#mesgul-yazi').textContent = ad;
-  $('#mesgul').hidden = false;
-  $('#mesgul-nokta').classList.add('mesgul');
+// Birden fazla iş aynı anda sürebilir (ör. indirme sürerken demo temizliği): hepsi D.isler'de tutulur.
+// Bir iş bitince diğerleri meşgul kalır; Durdur / Esc en son başlayanı durdurur.
+const sonIs = () => { let s = null; for (const [id, ad] of D.isler) s = { id, ad }; return s; };
+function mesgulGoster() {
+  const s = sonIs();
+  $('#mesgul').hidden = !s;
+  $('#mesgul-nokta').classList.toggle('mesgul', !!s);
+  if (s) $('#mesgul-yazi').textContent = D.isler.size > 1 ? `${s.ad} (+${D.isler.size - 1} iş)` : s.ad;
   durumlariGuncelle();
 }
-function mesgulBitir(id) {
-  if (D.is && D.is.id !== id) return;
-  D.is = null;
-  $('#mesgul').hidden = true;
-  $('#mesgul-nokta').classList.remove('mesgul');
-  durumlariGuncelle();
-}
+function mesgulBasla(id, ad) { D.isler.set(id, ad); mesgulGoster(); }
+function mesgulBitir(id) { D.isler.delete(id); mesgulGoster(); }
 
 api.motor.olay((o) => {
   if (o.olay === 'cevap') {
@@ -169,11 +167,15 @@ function durumlariGuncelle() {
   $('.adim[data-adim="resim"]').classList.toggle('bitti', urun > 0 && resimli === urun);
   $('.adim[data-adim="cikti"]').classList.toggle('bitti', D.ciktiOk);
 
-  const mesgul = !!D.is;
-  for (const id of ['#btn-oku', '#btn-indir', '#btn-olustur', '#btn-siniflandir']) $(id).disabled = mesgul;
+  const mesgul = D.isler.size > 0;
+  for (const id of ['#btn-oku', '#btn-indir', '#btn-olustur', '#btn-siniflandir', '#btn-demo-temizle', '#btn-kvkk-suresi-dolan']) {
+    const e = $(id); if (e) e.disabled = mesgul;
+  }
+  for (const e of $$('[data-kvkk]')) e.disabled = mesgul;
+  $('#btn-temizle').disabled = mesgul || $('#btn-temizle').dataset.secim !== '1';
   $('#btn-oku').disabled = mesgul || !D.dosyalar.length;
   $('#btn-oku').textContent = $('#liste').value.trim() && D.dosyalar.length ? 'Broşürle listeyi birleştir' : 'Menüyü oku';
-  $('#btn-indir').textContent = mesgul && D.is?.ad?.startsWith('Resim') ? 'İndiriliyor…' : 'Resimleri indir';
+  $('#btn-indir').textContent = [...D.isler.values()].some((a) => a.startsWith('Resim')) ? 'İndiriliyor…' : 'Resimleri indir';
 }
 
 // ------------------------------------------------------------------ 1) kaynak
@@ -514,7 +516,15 @@ $('#btn-kutuphane').onclick = () => api.dosya.goster(D.ayar.cikti);
 
 // ------------------------------------------------------------------ 4) çıktı
 function firmaAdi() { return guvenliAd($('#firma').value); }
-async function firmaKlasoru() {
+// İki klasör: firma ARŞİVİ (Firmalar\<firma>, uygulamanın kendi kopyası, şifreli) ve TESLİM klasörü
+// (Teslim\<firma>, müşteriye götürülecek düz çıktı).
+async function firmaKlasoru() { return api.yol.birlestir(D.ayar.firmalar, await firmaAdiBul()); }
+async function teslimKlasoru() { return api.yol.birlestir(D.ayar.teslim || D.ayar.firmalar, await firmaAdiBul()); }
+// Canlı Pro veritabanı hiçbir zaman; seçili müşteri SQL yedekleri temizlikte hiçbir zaman listelenmez.
+function korunanYollar() {
+  return { canli: [D.ayar.proDb].filter(Boolean), kaynak: [D.ayar.sql, D.ayar.satisSql].filter(Boolean) };
+}
+async function firmaAdiBul() {
   let ad = firmaAdi();
   if (!ad) {
     try {
@@ -523,7 +533,7 @@ async function firmaKlasoru() {
       if (ad) { $('#firma').value = ad; oturumKaydetG(); }
     } catch { /* */ }
   }
-  return api.yol.birlestir(D.ayar.firmalar, ad || 'Firmasiz');
+  return ad || 'Firmasiz';
 }
 
 function modGoster() {
@@ -563,7 +573,8 @@ $('#btn-zip-sec').onclick = async () => { const [y] = await api.dosya.ac({ basli
 async function ciktiOlustur() {
   const pro = D.ayar.ciktiModu === 'pro', satis = D.ayar.ciktiModu === 'satis';
   const kaynak = pro ? $('#proDb').value.trim() : satis ? $('#satisSql').value.trim() : $('#sql').value.trim();
-  if (!kaynak || !(await api.dosya.var(kaynak))) {
+  // Kaynak, önceki sürümden kalıp şifrelenmişse (.enc) motor onu geçici olarak çözer
+  if (!kaynak || !((await api.dosya.var(kaynak)) || (await api.dosya.var(kaynak + '.enc')))) {
     log(pro ? "Önce Pro'nun siparismatik.db dosyasını seç (yeni kurulumun AppData\\Roaming\\siparismatik-pro klasöründen)." : satis ? 'Önce satış programının SQL yedeğini seç.' : 'Önce müşterinin SQL yedeğini seç.');
     adimaGit('cikti');
     sonucGoster({ hata: pro ? 'Pro veritabanı seçilmedi.' : 'SQL yedeği seçilmedi.' });
@@ -574,19 +585,22 @@ async function ciktiOlustur() {
   if (klasorModu && !hazir) { sonucGoster({ hata: 'Hazır resim klasörü ya da zip seçilmedi.' }); return; }
   if (!klasorModu && !D.kategoriler.length) { sonucGoster({ hata: 'Ürün listesi boş.' }); return; }
   const firma = await firmaKlasoru();
+  const teslim = await teslimKlasoru();
+  const kaynakAd = (await api.yol.ad(kaynak)).replace(/\.enc$/i, '');
   const ortak = {
     metin: $('#metin').value, resimKok: D.ayar.cikti, klasor: klasorModu ? hazir : '',
     fiyat: $('#fiyat').value, kdv: $('#kdv').value, seviye: +$('#seviye').value, firma: firma.split(/[\\/]/).pop(),
+    arsiv: firma, firmalar: D.ayar.firmalar,
   };
   try {
     let r;
     if (pro) {
-      r = await motor('pro', { ...ortak, db: kaynak, hedef: firma, kullanici: $('#proKullanici').value, opsiyonlar: $('#proOpsiyonlar').value,
+      r = await motor('pro', { ...ortak, db: kaynak, hedef: teslim, kullanici: $('#proKullanici').value, opsiyonlar: $('#proOpsiyonlar').value,
         icecekOpsiyon: $('#proIcecekOpsiyon').checked, demoTemizle: $('#proDemoTemizle').checked }, { ad: 'Pro veritabanı yazılıyor' });
     } else if (satis) {
-      r = await motor('satis', { ...ortak, dump: kaynak, hedef: await api.yol.birlestir(firma, await api.yol.ad(kaynak)) }, { ad: 'Satış SQL\'i yazılıyor' });
+      r = await motor('satis', { ...ortak, dump: kaynak, hedef: await api.yol.birlestir(teslim, kaynakAd) }, { ad: 'Satış SQL\'i yazılıyor' });
     } else {
-      r = await motor('sql', { ...ortak, dump: kaynak, hedef: await api.yol.birlestir(firma, await api.yol.ad(kaynak)), sutunlar: D.ayar.sutunlar }, { ad: 'SQL yazılıyor' });
+      r = await motor('sql', { ...ortak, dump: kaynak, hedef: await api.yol.birlestir(teslim, kaynakAd), sutunlar: D.ayar.sutunlar }, { ad: 'SQL yazılıyor' });
     }
     D.ciktiOk = true;
     sonucGoster({ ...r, pro, firma });
@@ -602,6 +616,7 @@ function sonucGoster(r) {
   if (r.hata) { s.innerHTML = `<h2>Oluşturulamadı</h2><p>${kacis(r.hata)}</p>`; return; }
   s.innerHTML = `<h2>${r.pro ? 'Pro veritabanı hazır' : 'SQL hazır'}</h2>
     <dl><dt>Kategori</dt><dd>${r.kategori}</dd><dt>Ürün</dt><dd>${r.urun}</dd><dt>Dosya</dt><dd>${kacis(r.hedef)}</dd></dl>
+    <p class="ipucu">Teslim kopyası düz; uygulamanın firma arşivindeki kopyası şifreli ve ${kacis(String(D.ayar.kvkkGun || 15))} gün sonra kişisel verileri imha edilir (KVKK).</p>
     ${r.eksik.length ? `<p class="eksik">Resmi olmayan ${r.eksik.length} ürün: ${kacis(r.eksik.join(', '))}</p>` : '<p class="eksik">Tüm ürünlerin resmi var.</p>'}
     ${r.pro ? `<p class="ipucu">Kurulum: Pro'yu kapat, AppData\\Roaming\\siparismatik-pro içindeki siparismatik.db, -wal ve -shm dosyalarını yedeğe al, bu siparismatik.db'yi ve product-images klasörünü oraya kopyala, Pro'yu aç.</p>` : ''}
     <div class="sira"><button class="birincil" id="btn-sonuc-ac">Klasörü aç</button></div>`;
@@ -622,7 +637,7 @@ async function ayarKaydet(yeni) { D.ayar = await api.ayar.kaydet(yeni); }
 
 function ayarlariFormaYaz() {
   const a = D.ayar;
-  for (const id of ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar', 'model', 'ollamaModel', 'cikti', 'firmalar', 'yerelArsiv']) $('#' + id).value = a[id] || '';
+  for (const id of ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar', 'model', 'ollamaModel', 'cikti', 'firmalar', 'teslim', 'yerelArsiv']) $('#' + id).value = a[id] || '';
   for (const b of $$('[data-saglayici]')) b.setAttribute('aria-checked', String(b.dataset.saglayici === (a.saglayici || 'gemini')));
   for (const b of $$('[data-tema]')) b.setAttribute('aria-checked', String(b.dataset.tema === (a.tema || 'sistem')));
 }
@@ -647,7 +662,7 @@ for (const b of $$('[data-klasor-sec]')) b.onclick = async () => {
 $('#ayarlar').addEventListener('close', async () => {
   if ($('#ayarlar').returnValue !== 'kaydet') { temaUygula(D.ayar.tema); return; }
   const yeni = {};
-  for (const id of ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar', 'model', 'ollamaModel', 'cikti', 'firmalar', 'yerelArsiv']) yeni[id] = $('#' + id).value.trim();
+  for (const id of ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar', 'model', 'ollamaModel', 'cikti', 'firmalar', 'teslim', 'yerelArsiv']) yeni[id] = $('#' + id).value.trim();
   yeni.saglayici = $('[data-saglayici][aria-checked="true"]')?.dataset.saglayici || 'gemini';
   yeni.tema = $('[data-tema][aria-checked="true"]')?.dataset.tema || 'sistem';
   await ayarKaydet(yeni);
@@ -695,7 +710,7 @@ api.guncelleme.olay((g) => {
     k.hidden = false;
     k.innerHTML = `<span>v${kacis(g.surum)} hazır</span><button class="birincil" id="btn-kur">Yeniden başlat ve kur</button>`;
     $('#btn-kur').onclick = async () => {
-      if (D.is && await sor('Süren bir işlem var. Yine de kapatılıp güncellensin mi?', [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'evet', yazi: 'Güncelle', birincil: true }]) !== 'evet') return;
+      if (D.isler.size && await sor('Süren bir işlem var. Yine de kapatılıp güncellensin mi?', [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'evet', yazi: 'Güncelle', birincil: true }]) !== 'evet') return;
       oturumKaydet();
       api.guncelleme.kur();
     };
@@ -871,10 +886,11 @@ const boyutYazi = (b) => b >= 1 << 30 ? (b / (1 << 30)).toLocaleString('tr-TR', 
 
 async function temizlikTara() {
   try {
-    const r = await motor('temizlik_tara', { firmalar: D.ayar.firmalar, cikti: D.ayar.cikti }, { sessiz: true });
+    const r = await motor('temizlik_tara', { firmalar: D.ayar.firmalar, cikti: D.ayar.cikti, ...korunanYollar() }, { sessiz: true });
     T.ogeler = r.ogeler.map((o) => ({ ...o, secili: false }));
   } catch (e) { T.ogeler = []; log('Temizlik taranamadı: ' + e.message); }
   temizlikCiz();
+  kvkkTara();
 }
 function temizlikCiz() {
   const tb = $('#temizlik-liste');
@@ -893,7 +909,8 @@ function temizlikOzet() {
     ? `${T.ogeler.length} öğe, ${boyutYazi(toplam)}` + (s.length ? ` · seçili ${s.length} öğe, ${boyutYazi(s.reduce((t, o) => t + o.boyut, 0))}` : '') : '';
   $('#temizlik-hepsi').checked = T.ogeler.length > 0 && s.length === T.ogeler.length;
   $('#temizlik-hepsi').indeterminate = s.length > 0 && s.length < T.ogeler.length;
-  $('#btn-temizle').disabled = !s.length;
+  $('#btn-temizle').dataset.secim = s.length ? '1' : '0';
+  $('#btn-temizle').disabled = !s.length || D.isler.size > 0;
   $('#b-temizlik').textContent = T.ogeler.length ? `${T.ogeler.length} öğe, ${boyutYazi(toplam)}` : 'önceki firmadan kalanlar';
 }
 $('#temizlik-liste').addEventListener('change', (e) => {
@@ -917,11 +934,98 @@ $('#btn-temizle').onclick = async () => {
   [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'evet', yazi: 'Seçilenleri temizle', birincil: true }]);
   if (c !== 'evet') return;
   try {
-    const r = await motor('temizlik_yap', { yollar: s.map((o) => o.path), firmalar: D.ayar.firmalar, cikti: D.ayar.cikti }, { ad: 'Temizleniyor' });
+    const r = await motor('temizlik_yap', { yollar: s.map((o) => o.path), firmalar: D.ayar.firmalar, cikti: D.ayar.cikti, ...korunanYollar() }, { ad: 'Temizleniyor' });
     log(`Temizlik bitti: ${r.silinen.length} öğe, ${boyutYazi(r.bosalan)}${r.hatali.length ? `; ${r.hatali.length} öğe silinemedi` : ''}.`);
   } catch { /* log'a yazıldı */ }
   temizlikTara();
 };
+
+// ------------------------------------------------------------------ KVKK: firma arşivleri
+const K = { firmalar: [] };
+const kvkkOrtak = () => ({ firmalar: D.ayar.firmalar, cikti: D.ayar.cikti, gun: kvkkGun(), ...korunanYollar() });
+function kvkkGun() { return Math.max(1, Math.min(180, Math.round(+D.ayar.kvkkGun || 15))); }
+
+async function kvkkTara() {
+  try { K.firmalar = (await motor('kvkk_durum', kvkkOrtak(), { sessiz: true })).firmalar; } catch { K.firmalar = []; }
+  kvkkCiz();
+}
+function kvkkCiz() {
+  $('#kvkkGun').value = kvkkGun();
+  $('#kvkk-liste').innerHTML = K.firmalar.length ? K.firmalar.map((f, i) => `<tr>
+      <td class="yol" title="${kacis(f.klasor)}">${kacis(f.ad)}</td><td>${kacis(f.sonIs)}</td>
+      <td>${f.imha ? 'imha edildi' : f.kalanGun + ' gün'}</td>
+      <td>${f.imha ? '—' : `${f.sifreli} şifreli${f.duz ? `, ${f.duz} düz` : ''}`}</td>
+      <td class="sag">${f.imha ? '' : `<button class="hafif" data-kvkk="coz" data-i="${i}">Çözüp kaydet</button>
+        <button class="hafif" data-kvkk="anonim" data-i="${i}">Anonim kopya oluştur</button>
+        <button class="tehlike" data-kvkk="imha" data-i="${i}">Kişisel verileri hemen imha et</button>`}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="bos">Firma arşivi yok.</td></tr>';
+  const dolan = K.firmalar.filter((f) => !f.imha && f.kalanGun <= 0).length;
+  $('#btn-kvkk-suresi-dolan').textContent = dolan ? `Süresi dolanları şimdi imha et (${dolan})` : 'Süresi dolanları şimdi imha et';
+  durumlariGuncelle();
+}
+$('#kvkkGun').addEventListener('change', async () => {
+  const n = Math.max(1, Math.min(180, Math.round(+$('#kvkkGun').value || 15)));
+  $('#kvkkGun').value = n;
+  await ayarKaydet({ kvkkGun: n });
+  kvkkTara();
+});
+// Geri dönüşsüz işlem: önce açık bir onay penceresi, sonra motor yalnızca onay kelimesiyle çalışır
+async function imhaOnayi(ne) {
+  return await sor(`${ne}\n\nMüşteri kayıtları, sipariş geçmişi, personel ve dükkân bilgileri (ad, adres, telefon, vergi no, kullanıcılar) ` +
+    'GERİ DÖNÜŞSÜZ silinir; şifreli asılların anahtarı yok edilir. Kategoriler, ürünler, fiyatlar, porsiyonlar, opsiyonlar ve resimler kalır. ' +
+    'Firma klasörünün adı tarafsız bir koda (firma-xxxxxxxx) çevrilir. Bu işlem geri alınamaz.',
+  [{ deger: 'iptal', yazi: 'Vazgeç', birincil: true }, { deger: 'evet', yazi: 'Geri dönüşsüz imha et' }]) === 'evet';
+}
+$('#kvkk-liste').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-kvkk]');
+  if (!b || D.isler.size) return;
+  const f = K.firmalar[+b.dataset.i];
+  if (!f) return;
+  try {
+    if (b.dataset.kvkk === 'imha') {
+      if (!(await imhaOnayi(`"${f.ad}" firmasının kişisel verileri şimdi imha edilsin mi?`))) return;
+      const r = await motor('kvkk_imha', { ...kvkkOrtak(), klasor: f.klasor, onay: 'IMHA' }, { ad: 'Kişisel veriler imha ediliyor' });
+      log(`KVKK: ${r.kod} imha edildi (kayıt: Temizlik → İmha kaydı).`);
+    } else if (b.dataset.kvkk === 'anonim') {
+      const r = await motor('anonim_kopya', { ...kvkkOrtak(), klasor: f.klasor }, { ad: 'Anonim kopya yazılıyor' });
+      log(`Anonim kopya: ${r.dosyalar.length} dosya → ${r.klasor}`);
+      api.dosya.goster(r.klasor);
+    } else if (b.dataset.kvkk === 'coz') {
+      const [hedef] = await api.dosya.ac({ baslik: 'Çözülen (düz) kopyaların kaydedileceği klasör', ozellik: ['openDirectory', 'createDirectory'] });
+      if (!hedef) return;
+      const r = await motor('arsiv_coz', { ...kvkkOrtak(), klasor: f.klasor, hedef }, { ad: 'Arşiv çözülüyor' });
+      log(`${r.dosyalar.length} dosya düz olarak kaydedildi: ${hedef}`);
+    }
+  } catch { /* log'a yazıldı */ }
+  temizlikTara();
+});
+$('#btn-kvkk-suresi-dolan').onclick = async () => {
+  if (D.isler.size) return;
+  const dolan = K.firmalar.filter((f) => !f.imha && f.kalanGun <= 0).length;
+  if (!dolan) { log(`Saklama süresi (${kvkkGun()} gün) dolan firma arşivi yok.`); return; }
+  if (!(await imhaOnayi(`Saklama süresi (${kvkkGun()} gün) dolan ${dolan} firmanın kişisel verileri şimdi imha edilsin mi?`))) return;
+  try { await motor('kvkk_suresi_dolanlar', { ...kvkkOrtak(), onay: 'IMHA' }, { ad: 'Süresi dolanlar imha ediliyor' }); } catch { /* */ }
+  temizlikTara();
+};
+$('#btn-kvkk-kayit').onclick = async () => {
+  const pre = $('#kvkk-kayit');
+  if (!pre.hidden) { pre.hidden = true; return; }
+  try {
+    const r = await motor('kvkk_kayit', {}, { sessiz: true });
+    pre.textContent = r.satirlar.length ? r.satirlar.slice().reverse().map((x) => `${x.tarih}  ${x.firma}  (${x.yontem})\n` +
+      `   dosyalar: ${(x.dosyalar || []).join('; ') || '—'}\n` +
+      `   tablolar: ${(x.tablolar || []).map((t) => `${t.tablo} ${t.satir}`).join(', ') || '—'}`).join('\n\n') + `\n\nDosya: ${r.yol}`
+      : `Henüz imha kaydı yok.\nDosya: ${r.yol}`;
+    pre.hidden = false;
+  } catch (e) { log('İmha kaydı okunamadı: ' + e.message); }
+};
+// Açılışta: yalnızca saklama süresi dolmuş arşivler imha edilir; önceki sürümün düz dosyaları şifrelenir
+async function kvkkOtomatik() {
+  try {
+    const r = await motor('kvkk_otomatik', kvkkOrtak(), { sessiz: true });
+    if (r.imha.length) log(`KVKK: saklama süresi (${kvkkGun()} gün) dolan ${r.imha.length} firmanın kişisel verileri imha edildi: ${r.imha.join(', ')}`);
+  } catch (e) { log('KVKK denetimi yapılamadı: ' + e.message); }
+}
 
 // ------------------------------------------------------------------ şifreli günlükler (Ayarlar)
 async function logGunleriniDoldur() {
@@ -931,8 +1035,7 @@ async function logGunleriniDoldur() {
     $('#log-klasor').textContent = 'Klasör: ' + r.klasor;
   } catch { $('#log-gun').innerHTML = '<option value="">günlük yok</option>'; }
 }
-async function logCoz(farkliKaydet) {
-  const gun = $('#log-gun').value;
+async function logCoz(farkliKaydet, gun = $('#log-gun').value) {
   if (!gun) return;
   const hedef = farkliKaydet
     ? await api.dosya.kaydetSec({ baslik: 'Çözülmüş günlüğü kaydet', yol: `urun_log_${gun}.txt`, filtre: [{ name: 'Metin', extensions: ['txt'] }] })
@@ -948,8 +1051,8 @@ $('#btn-log-coz').onclick = () => logCoz(false);
 $('#btn-log-kaydet').onclick = () => logCoz(true);
 
 // ------------------------------------------------------------------ genel düğmeler
-$('#btn-durdur').onclick = () => { if (D.is) api.motor.iptal(D.is.id); };
-$('#btn-firma-klasor').onclick = async () => api.dosya.goster(await firmaKlasoru());
+$('#btn-durdur').onclick = () => { const s = sonIs(); if (s) api.motor.iptal(s.id); };
+$('#btn-firma-klasor').onclick = async () => api.dosya.goster(await teslimKlasoru());
 $('#firma').addEventListener('input', oturumKaydetG);
 $('#btn-yeni').onclick = () => yeniFirma();
 // Oturumu sıfırlar: firma adı, yazılı liste, ürün listesi, menü dosyaları, broşür kesimleri, galeri ve çıktı durumu.
@@ -960,7 +1063,7 @@ async function yeniFirma(git = 'kaynak') {
   D.dosyalar = []; D.kirpmalar = {}; D.galeri.clear(); D.ciktiOk = false;
   $('#hazirKlasor').value = '';
   $('#sonuc').className = 'sonuc';
-  $('#sonuc').innerHTML = '<p class="bos">Çıktı, firma klasörüne kaydedilir.</p>';
+  $('#sonuc').innerHTML = '<p class="bos">Çıktı, teslim klasörüne kaydedilir.</p>';
   $('#ilerleme').hidden = true;
   $$('input[name="kaynak"]').forEach((r) => { r.checked = r.value === 'liste'; });
   kaynakDegisti();
@@ -978,11 +1081,15 @@ $('#kayit-ac').onclick = () => {
   if (!g.hidden) $('#kayit-metin').scrollTop = 1e9;
 };
 $('#btn-kayit-kopyala').onclick = () => navigator.clipboard.writeText(kayitSatirlari.join('\n'));
-$('#btn-kayit-dosya').onclick = () => api.dosya.logAc();
+// Kayıt dosyası: bugünün şifreli günlüğü çözülüp açılır (düz son_log.txt artık yok)
+$('#btn-kayit-dosya').onclick = () => {
+  const t = new Date();
+  logCoz(false, `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`);
+};
 $('#btn-kayit-temizle').onclick = () => { kayitSatirlari.length = 0; $('#kayit-metin').innerHTML = ''; };
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && D.is && !$('dialog[open]')) api.motor.iptal(D.is.id);
+  if (e.key === 'Escape' && D.isler.size && !$('dialog[open]')) api.motor.iptal(sonIs().id);
 });
 
 // ------------------------------------------------------------------ açılış
@@ -1011,6 +1118,7 @@ document.addEventListener('keydown', (e) => {
     formuDoldur();
     log(`Eski sürümün ayarları aktarıldı (${eski.sayi} ayar): ${eski.klasor}`);
   }
+  kvkkOtomatik();
   if ((D.ayar.saglayici || 'gemini') === 'gemini' && !D.ayar.geminiAnahtar && !D.ayar.groqAnahtar && !D.ayar.mistralAnahtar)
     log('Menü resmi okumak için Ayarlar\'dan ücretsiz Gemini anahtarını gir. Yazılı liste ve Excel anahtarsız da çalışır.');
   console.warn('arayüz hazır');

@@ -21,18 +21,32 @@ bulamazsa **Ayarlar → Eski sürümün ayarlarını içe aktar** ile `ayarlar.j
    soldaki metinden düzelt.
 3. **Resimler** — tek tuşla indirir. Beğenmediğin resimde **Farklı resim** ya da **Dosya seç**;
    dosyayı karta sürükleyip bırakmak da olur.
-4. **POS çıktısı** — `.sql` yedeği ya da Pro veritabanı, `Firmalar\<firma>` klasörüne yazılır.
+4. **POS çıktısı** — `.sql` yedeği ya da Pro veritabanı düz olarak `Teslim\<firma>` klasörüne yazılır;
+   uygulamanın `Firmalar\<firma>` arşivindeki kopyası şifrelenir (aşağıdaki KVKK bölümü).
 
 ### Araçlar
 - **Müzik İndirici** — YouTube'dan MP3 (128 / 192 / 320 kbps): tek parça ya da bağlantı, sanatçının en
   iyileri, YouTube listesi, Spotify listesi / albümü (herkese açık sayfadan, anahtarsız) ve ülkeye göre
   YouTube Top 50. Canlı, remix, cover gibi sürümler atlanır; her sanatçıya ayrı klasör, var olan şarkılar
   tekrar inmez. İlk kullanımda ücretsiz yt-dlp ve ffmpeg bir kez indirilir.
-- **Temizlik** — önceki firmadan kalan çıktı dosyalarını ve geçici menü klasörlerini listeler, seçilenleri
-  Geri Dönüşüm Kutusu'na gönderir. Resim kütüphanesine ve POS programının canlı veritabanına dokunmaz.
+- **Temizlik** — önceki firmadan kalan çıktı / arşiv dosyalarını ve geçici menü klasörlerini listeler, seçilenleri
+  Geri Dönüşüm Kutusu'na gönderir. Resim kütüphanesine, seçili kaynak yedeklere, Pro yedeklerine ve POS
+  programının canlı veritabanına (-wal / -shm dahil) dokunmaz.
   **Yeni firma** oturumu (liste, ürünler, firma adı, seçili dosyalar) sıfırlar.
-- **Günlükler** — kurulum klasöründeki `log\` altında gün gün şifreli tutulur (30 gün), API anahtarları
-  yazılmaz. **Ayarlar → Logları aç/çöz** ile okunur.
+- **Günlükler** — kurulum klasöründeki `log\` altında (yazılamazsa `%LOCALAPPDATA%\UrunResimIndirici\log`)
+  gün gün şifreli tutulur (30 gün), API anahtarları yazılmaz; düz metin log dosyası tutulmaz.
+  **Ayarlar → Logları aç/çöz** ile okunur.
+
+### KVKK (kişisel veriler)
+- Firma arşivindeki müşteri veritabanı / SQL kopyaları AES-GCM ile şifrelenir; her firmanın rastgele
+  anahtarı Windows hesabına bağlı (DPAPI) korunur. Uygulama gerektiğinde geçici olarak çözer.
+- Saklama süresi (varsayılan 15 gün, en fazla 180) dolunca açılışta kişisel veriler geri dönüşsüz
+  imha edilir: müşteri kayıtları, sipariş geçmişi, personel ve dükkân bilgileri silinir; kategoriler,
+  ürünler, fiyatlar, porsiyonlar, opsiyonlar, resimler ve hızlı satış butonları kalır. Şifreli asılların
+  anahtarı yok edilir, klasör `firma-xxxxxxxx` adını alır. **Temizlik** panelinden elle de yapılabilir.
+- Her imha, kişisel veri içermeyen `imha_kaydi.txt` dosyasına yazılır (Temizlik → İmha kaydı).
+- **Anonim kopya oluştur**: kişisel sütunlar maskelenmiş (Müşteri 1, 05xx xxx xx xx, "-", Örnek Firma) kopya.
+- Teslim klasörüne ve POS programının canlı veritabanına hiçbir zaman dokunulmaz.
 
 Menü resmi okumak için ücretsiz bir Gemini anahtarı gerekir
 ([aistudio.google.com/apikey](https://aistudio.google.com/apikey), kart istemez). Yazılı liste,
