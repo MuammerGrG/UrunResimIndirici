@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' resim: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' resim: data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
 <title>Ürün Resim İndirici</title>
 <link rel="stylesheet" href="../node_modules/@fontsource/bricolage-grotesque/600.css">
 <link rel="stylesheet" href="../node_modules/@fontsource/bricolage-grotesque/800.css">
@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="../node_modules/@fontsource/figtree/600.css">
 <link rel="stylesheet" href="../node_modules/@fontsource/jetbrains-mono/400.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="tek.css">
 </head>
 <body>
 <div class="uygulama">
@@ -32,6 +33,7 @@
       <li><button class="adim" data-adim="cikti"><span class="no">4</span><span class="adim-ad">POS çıktısı</span><span class="adim-bilgi" id="b-cikti">hazırlanmadı</span></button></li>
     </ol>
     <ol class="adimlar araclar" aria-label="Araçlar">
+      <li><button class="adim" data-adim="tek"><span class="no">◧</span><span class="adim-ad">Tek Resim</span><span class="adim-bilgi" id="b-tek">bir ürün, bir resim</span></button></li>
       <li><button class="adim" data-adim="muzik"><span class="no">♪</span><span class="adim-ad">Müzik İndirici</span><span class="adim-bilgi" id="b-muzik">YouTube'dan MP3</span></button></li>
       <li><button class="adim" data-adim="temizlik"><span class="no">⌫</span><span class="adim-ad">Temizlik</span><span class="adim-bilgi" id="b-temizlik">önceki firmadan kalanlar</span></button></li>
     </ol>
@@ -242,6 +244,89 @@
         </div>
       </section>
 
+      <!-- ============ Tek Resim (bağımsız mod: liste / firma / POS çıktısı kullanmaz) — tek.js, tek.css ============ -->
+      <section class="panel tek" data-panel="tek" hidden>
+        <div class="baslik-sira">
+          <h1>Tek Resim</h1>
+          <span class="ipucu">Ürün listesinden ve firmadan bağımsız: bir ad yaz, bir resim al.</span>
+        </div>
+        <form class="kart tek-arama" id="tek-form" autocomplete="off">
+          <div class="tek-arama-sira">
+            <input id="tek-sorgu" type="search" placeholder="Ürün adı ya da kelime (ör. Ayran 300 ml, limonata, kahve fincanı)" aria-label="Aranacak ürün adı ya da kelime">
+            <button class="birincil" id="tek-ara" type="submit">Ara</button>
+          </div>
+          <div class="sira">
+            <div class="anahtar kucuk" role="radiogroup" aria-label="Kaynak">
+              <button type="button" role="radio" data-tek-kaynak="web">Ürün resmi (web)</button>
+              <button type="button" role="radio" data-tek-kaynak="stok">Stok resim (ücretsiz)</button>
+            </div>
+            <label class="tek-stok-alan" data-tek-stok>Stok kaynağı
+              <select id="tek-stok-kaynak">
+                <option value="stok">Hepsi</option>
+                <option value="openverse">Openverse</option>
+                <option value="wikimedia">Wikimedia Commons</option>
+                <option value="pexels">Pexels (anahtar gerekir)</option>
+                <option value="pixabay">Pixabay (anahtar gerekir)</option>
+              </select>
+            </label>
+            <label class="kutu" data-tek-stok title="CC BY-NC / ND gibi ticari kullanıma kapalı lisanslar gösterilmez"><input type="checkbox" id="tek-ticari" checked> Sadece ticari kullanıma uygun</label>
+          </div>
+          <p class="ipucu" id="tek-kaynak-not"></p>
+        </form>
+
+        <div class="tek-izgara">
+          <div class="tek-sonuclar">
+            <div class="tek-birak" id="tek-birak" tabindex="0">
+              Kendi resmini buraya sürükle ya da <b>Ctrl+V</b> ile yapıştır: olduğu gibi kaydedilir ya da kütüphaneye eklenir.
+            </div>
+            <div class="tek-aday-izgara" id="tek-adaylar" aria-live="polite"></div>
+            <div class="sira tek-daha">
+              <button class="hafif" id="tek-daha" type="button" hidden>Daha fazla</button>
+              <span class="ipucu" id="tek-durum"></span>
+            </div>
+          </div>
+
+          <aside class="kart tek-onizleme" id="tek-onizleme" aria-live="polite">
+            <div class="tek-buyuk" id="tek-buyuk"><span class="ipucu">Bir resme tıkla, burada büyük hali görünsün.</span></div>
+            <dl class="tek-bilgi" id="tek-bilgi" hidden></dl>
+            <div class="tek-cikti">
+              <label class="kutu" title="Kapalıyken resim indirildiği boyutta kaydedilir"><input type="checkbox" id="tek-boyutlandir"> Boyutlandır (600×600 kare)</label>
+              <div class="tek-boyut-alt" id="tek-boyut-alt" hidden>
+                <label class="kutu"><input type="checkbox" id="tek-dolgu"> Kırpma yerine beyaz arka planla doldur</label>
+              </div>
+              <label class="tek-bicim">Biçim
+                <select id="tek-bicim">
+                  <option value="asil">Asıl biçim (JPG/PNG aynen, diğerleri PNG)</option>
+                  <option value="jpg">JPG</option>
+                  <option value="png">PNG</option>
+                </select>
+              </label>
+              <label class="kutu"><input type="checkbox" id="tek-atif-dosya" checked> Stok resimde atıf .txt dosyası da yaz</label>
+            </div>
+            <div class="sira">
+              <button class="birincil" id="tek-kaydet" type="button" disabled>Kaydet…</button>
+              <button id="tek-pano" type="button" disabled>Panoya kopyala</button>
+              <button class="hafif" id="tek-atif-kopyala" type="button" disabled>Atıfı kopyala</button>
+            </div>
+            <details class="tek-kutuphane" id="tek-kutuphane">
+              <summary>Kütüphaneye ekle</summary>
+              <div class="tek-kutuphane-govde">
+                <label class="alan">Kategori (klasör)
+                  <input id="tek-kategori" list="tek-kategoriler" placeholder="ör. İçecekler ya da Döner/Izgara">
+                  <datalist id="tek-kategoriler"></datalist>
+                </label>
+                <label class="alan">Ürün adı (dosya adı) <input id="tek-ad"></label>
+                <div class="sira">
+                  <button id="tek-kutuphaneye" type="button" disabled>Kütüphaneye ekle</button>
+                  <span class="ipucu">Ortak resim kütüphanesine .jpg olarak kaydedilir.</span>
+                </div>
+              </div>
+            </details>
+          </aside>
+        </div>
+      </section>
+      <!-- ============ /Tek Resim ============ -->
+
       <!-- Temizlik -->
       <section class="panel" data-panel="temizlik" hidden>
         <div class="baslik-sira">
@@ -351,6 +436,12 @@
       </label>
     </fieldset>
     <fieldset>
+      <legend>Tek Resim: stok resim anahtarları (isteğe bağlı)</legend>
+      <p class="ipucu">Openverse ve Wikimedia Commons anahtarsız çalışır. Pexels / Pixabay için kendi ücretsiz anahtarını girersen onlar da aranır: <a href="https://www.pexels.com/api/" target="_blank">pexels.com/api</a>, <a href="https://pixabay.com/api/docs/" target="_blank">pixabay.com/api/docs</a>.</p>
+      <label class="alan">Pexels API anahtarı <input type="password" id="pexelsAnahtar" autocomplete="off"></label>
+      <label class="alan">Pixabay API anahtarı <input type="password" id="pixabayAnahtar" autocomplete="off"></label>
+    </fieldset>
+    <fieldset>
       <legend>Görünüm ve sürüm</legend>
       <div class="anahtar kucuk" role="radiogroup">
         <button type="button" role="radio" data-tema="sistem">Sistem</button>
@@ -385,5 +476,6 @@
 </dialog>
 
 <script src="app.js"></script>
+<script src="tek.js"></script>
 </body>
 </html>

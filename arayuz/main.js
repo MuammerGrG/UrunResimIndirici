@@ -1,6 +1,6 @@
 // Ürün Resim İndirici — Electron ana süreç
 // Arayüz (src/) ↔ preload ↔ burası ↔ Motor.exe (C#, satır satır JSON)
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeTheme, clipboard, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -25,7 +25,10 @@ const VARSAYILAN = () => ({
   tema: 'sistem', eskiAktarildi: false,
   // Müzik İndirici
   muzikKlasor: muzikVarsayilan(), muzikKalite: '320', muzikAdet: 100, muzikUlke: 'TR', muzikSanatciKlasoru: true,
+  // Tek Resim (isteğe bağlı, kullanıcının kendi ücretsiz anahtarları)
+  pexelsAnahtar: '', pixabayAnahtar: '',
 });
+const GIZLI_ANAHTARLAR = ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar', 'pexelsAnahtar', 'pixabayAnahtar'];
 // Eski Müzik İndirici (Python) şarkıları Müzik\MuzikIndirici\music altına indiriyordu; varsa aynı yerden devam edilir
 // (mükerrer kontrolü eski dosyaları da tanır).
 function muzikVarsayilan() {
@@ -38,7 +41,7 @@ let ayar = VARSAYILAN();
 
 function ayarOku() {
   try { ayar = { ...VARSAYILAN(), ...JSON.parse(fs.readFileSync(ayarYolu(), 'utf8')) }; } catch { ayar = VARSAYILAN(); }
-  for (const k of ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar']) gunluk.gizliEkle(ayar[k]);
+  for (const k of GIZLI_ANAHTARLAR) gunluk.gizliEkle(ayar[k]);
 }
 function ayarYaz() {
   try {
@@ -265,7 +268,7 @@ function ipc() {
   ipcMain.handle('ayar:al', () => ({ ...ayar }));
   ipcMain.handle('ayar:kaydet', (_e, yeni) => {
     ayar = { ...ayar, ...yeni }; ayarYaz();
-    for (const k of ['geminiAnahtar', 'groqAnahtar', 'mistralAnahtar']) gunluk.gizliEkle(ayar[k]);
+    for (const k of GIZLI_ANAHTARLAR) gunluk.gizliEkle(ayar[k]);
     return { ...ayar };
   });
   ipcMain.handle('ayar:eskiAktar', async () => {
@@ -321,6 +324,22 @@ function ipc() {
     try { await guncelleyici.checkForUpdates(); return { durum: 'soruldu' }; } catch (e) { return { durum: 'hata', mesaj: e.message }; }
   });
   ipcMain.handle('guncelleme:kur', () => { guncelleyici?.quitAndInstall(false, true); });
+  // Tek Resim: pano
+  ipcMain.handle('tek:panoyaResim', (_e, y) => {
+    const img = y && fs.existsSync(y) ? nativeImage.createFromPath(y) : null;
+    if (!img || img.isEmpty()) return false;
+    clipboard.writeImage(img);
+    return true;
+  });
+  ipcMain.handle('tek:panodanResim', () => {
+    const img = clipboard.readImage();
+    if (img.isEmpty()) return '';
+    const k = path.join(os.tmpdir(), 'urun_tek_resim');
+    fs.mkdirSync(k, { recursive: true });
+    const y = path.join(k, `pano_${Date.now()}.png`);
+    fs.writeFileSync(y, img.toPNG());
+    return y;
+  });
   ipcMain.handle('tema', (_e, t) => { nativeTheme.themeSource = t === 'sistem' ? 'system' : t === 'koyu' ? 'dark' : 'light'; });
 }
 

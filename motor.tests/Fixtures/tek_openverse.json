@@ -1,0 +1,19 @@
+{
+  "result_count": 2, "page_count": 1, "page_size": 20, "page": 1,
+  "results": [
+    {
+      "id": "0aff3595-8168-440b-83ff-7a80b65dea42", "title": "Fresh lemonade",
+      "foreign_landing_url": "https://www.flickr.com/photos/ornek/123", "url": "https://live.staticflickr.com/1/123_b.jpg",
+      "creator": "Ayşe Örnek", "creator_url": "https://www.flickr.com/photos/ornek", "license": "by-sa", "license_version": "2.0",
+      "license_url": "https://creativecommons.org/licenses/by-sa/2.0/", "provider": "flickr", "source": "flickr",
+      "filetype": "jpg", "width": 1024, "height": 768,
+      "thumbnail": "https://api.openverse.org/v1/images/0aff3595-8168-440b-83ff-7a80b65dea42/thumb/"
+    },
+    {
+      "id": "b1", "title": "Lemon", "foreign_landing_url": "https://example.org/lemon", "url": "https://example.org/lemon.png",
+      "creator": null, "license": "cc0", "license_version": "1.0", "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "provider": "wikimedia", "source": "wikimedia", "width": null, "height": null, "thumbnail": null
+    },
+    { "id": "bozuk", "title": "adres yok", "url": "", "license": "by" }
+  ]
+}

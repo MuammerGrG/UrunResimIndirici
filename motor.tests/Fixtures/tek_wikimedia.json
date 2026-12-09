@@ -1,0 +1,37 @@
+{
+  "batchcomplete": true,
+  "continue": { "gsroffset": 20, "continue": "gsroffset||" },
+  "query": {
+    "pages": [
+      {
+        "pageid": 2, "ns": 6, "title": "File:Ayran glass.jpg", "index": 2,
+        "imageinfo": [ {
+          "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Ayran_glass.jpg/330px-Ayran_glass.jpg",
+          "thumbwidth": 330, "thumbheight": 440,
+          "url": "https://upload.wikimedia.org/wikipedia/commons/a/ab/Ayran_glass.jpg",
+          "descriptionurl": "https://commons.wikimedia.org/wiki/File:Ayran_glass.jpg",
+          "width": 3000, "height": 4000, "mime": "image/jpeg",
+          "extmetadata": {
+            "LicenseShortName": { "value": "CC BY-SA 4.0", "source": "commons-desc-page" },
+            "LicenseUrl": { "value": "https://creativecommons.org/licenses/by-sa/4.0", "source": "commons-desc-page" },
+            "Artist": { "value": "<a href=\"//commons.wikimedia.org/wiki/User:Ornek\" title=\"User:Ornek\">Ornek &amp; Arkadaşı</a>", "source": "commons-desc-page" }
+          }
+        } ]
+      },
+      {
+        "pageid": 1, "ns": 6, "title": "File:Ayran.png", "index": 1,
+        "imageinfo": [ {
+          "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/cd/Ayran.png/330px-Ayran.png",
+          "url": "https://upload.wikimedia.org/wikipedia/commons/c/cd/Ayran.png",
+          "descriptionurl": "https://commons.wikimedia.org/wiki/File:Ayran.png",
+          "width": 800, "height": 600, "mime": "image/png",
+          "extmetadata": { "LicenseShortName": { "value": "Public domain" }, "Artist": { "value": "Bilinmeyen" } }
+        } ]
+      },
+      {
+        "pageid": 3, "ns": 6, "title": "File:Ayran logo.svg", "index": 3,
+        "imageinfo": [ { "url": "https://upload.wikimedia.org/x.svg", "width": 100, "height": 100, "mime": "image/svg+xml" } ]
+      }
+    ]
+  }
+}
