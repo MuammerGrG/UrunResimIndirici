@@ -1044,6 +1044,7 @@ function vtGoster(d) {
   $('#vt-mesaj').textContent = d.mesaj || '';
   $('#btn-vt-yedek').disabled = d.durum !== 'calisiyor';
   $('#btn-vt-bilgi').disabled = d.durum !== 'calisiyor';
+  $('#btn-vt-yonetici').disabled = d.durum !== 'calisiyor';
   $('#btn-vt-yeniden').disabled = ['indiriliyor', 'kuruluyor', 'baslatiliyor'].includes(d.durum);
 }
 $('#btn-vt-yeniden').onclick = async () => {
@@ -1063,6 +1064,15 @@ $('#btn-vt-yedek').onclick = async () => {
   } catch (e) { $('#vt-mesaj').textContent = 'Yedek alınamadı: ' + e.message; }
 };
 
+$('#btn-vt-yonetici').onclick = async () => {
+  const kullanici = $('#vt-yon-ad').value.trim() || 'root';
+  const parola = $('#vt-yon-parola').value;
+  try {
+    await motor('vt_yonetici', { kullanici, parola }, { sessiz: true });
+    $('#vt-yon-parola').value = '';
+    $('#vt-mesaj').textContent = `Yönetici kaydedildi: ${kullanici} → 127.0.0.1:${D.vt?.port ?? ''}, veritabanı "urun".`;
+  } catch (e) { $('#vt-mesaj').textContent = 'Yönetici kaydedilemedi: ' + e.message; }
+};
 $('#btn-vt-bilgi').onclick = async () => {
   const c = await sor('Veritabanının parolası gösterilecek. HeidiSQL, DBeaver ya da pgAdmin ile bağlanmak için kullan; kimseyle paylaşma. ' +
     'API anahtarları ve günlük mesajları veritabanında şifreli durur, dış araçta okunamaz görünmeleri normaldir (günlükleri "Günlükler" bölümünden, imha kaydını Temizlik panelinden okuyabilirsin).',

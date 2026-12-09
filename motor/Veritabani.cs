@@ -406,6 +406,35 @@ public static class Veritabani
         await o.ExecuteNonQueryAsync();
     }
 
+    /// <summary>Dış araçlarla bağlanmak için kullanıcının kendi seçtiği parolayla yönetici (SUPERUSER) rolü
+    /// oluşturur ya da parolasını değiştirir. Parola hiçbir dosyaya yazılmaz; PostgreSQL yalnızca SCRAM özetini saklar.
+    /// Programın kendi bağlantısı ("urun", rastgele parola) etkilenmez.</summary>
+    public static async Task YoneticiAyarla(string kullanici, string parola)
+    {
+        kullanici = (kullanici ?? "").Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(kullanici, "^[a-z_][a-z0-9_]{0,30}$"))
+            throw new HataMesaji("Kullanıcı adı küçük harf, rakam ve _ olmalı (ör. root).");
+        if (kullanici is Kullanici or "postgres") throw new HataMesaji($"\"{kullanici}\" programın kendi kullanıcısı; başka bir ad seç (ör. root).");
+        if ((parola ?? "").Length < 8) throw new HataMesaji("Parola en az 8 karakter olmalı.");
+        if (Durum != "calisiyor" || Port is null) throw new HataMesaji("Veritabanı çalışmıyor; önce başlat.");
+        var p = ParolaOku() ?? throw new HataMesaji("Veritabanı parolası okunamadı.");
+        await using var c = new NpgsqlConnection(Baglanti(Port.Value, p, "postgres"));
+        await c.OpenAsync();
+        await using (var k = new NpgsqlCommand("SET password_encryption = 'scram-sha-256'", c)) await k.ExecuteNonQueryAsync();
+        bool var_;
+        await using (var k = new NpgsqlCommand("SELECT 1 FROM pg_roles WHERE rolname = @r", c))
+        {
+            k.Parameters.AddWithValue("r", kullanici);
+            var_ = await k.ExecuteScalarAsync() != null;
+        }
+        // CREATE/ALTER ROLE parametre almaz: parola tırnak içinde, ' ikilenerek (standard_conforming_strings açık)
+        var lit = "'" + parola.Replace("'", "''") + "'";
+        var sql = var_ ? $"ALTER ROLE \"{kullanici}\" WITH LOGIN SUPERUSER PASSWORD {lit}"
+                       : $"CREATE ROLE \"{kullanici}\" WITH LOGIN SUPERUSER PASSWORD {lit}";
+        try { await using var k = new NpgsqlCommand(sql, c); await k.ExecuteNonQueryAsync(); }
+        catch (PostgresException e) { throw new HataMesaji("Yönetici kaydedilemedi: " + e.MessageText); }   // SQL metni (parola) günlüğe düşmesin
+    }
+
     // ------------------------------------------------------------------ durdurma, yeniden başlatma, yedek
     /// <summary>Günlük kuyruğunu yazar, depoyu dosyaya döndürür ve (bu süreç başlattıysa) sunucuyu durdurur.</summary>
     public static void Durdur(bool sunucuyu = true)
