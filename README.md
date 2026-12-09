@@ -50,7 +50,8 @@ bulamazsa **Ayarlar → Eski sürümün ayarlarını içe aktar** ile `ayarlar.j
   anahtarı Windows hesabına bağlı (DPAPI) korunur. Uygulama gerektiğinde geçici olarak çözer.
 - Saklama süresi (varsayılan 15 gün, en fazla 180) dolunca açılışta kişisel veriler geri dönüşsüz
   imha edilir: müşteri kayıtları, sipariş geçmişi, personel ve dükkân bilgileri silinir; kategoriler,
-  ürünler, fiyatlar, porsiyonlar, opsiyonlar, resimler ve hızlı satış butonları kalır. Şifreli asılların
+  ürünler, fiyatlar, porsiyonlar, opsiyonlar, resimler, hızlı satış butonları ve ödeme yöntemi tanımları
+  (Nakit, Kredi Kartı, yemek kartları — işletme ayarıdır, kişisel veri değildir) kalır. Şifreli asılların
   anahtarı yok edilir, klasör `firma-xxxxxxxx` adını alır. **Temizlik** panelinden elle de yapılabilir.
 - Her imha, kişisel veri içermeyen `imha_kaydi.txt` dosyasına yazılır (Temizlik → İmha kaydı).
 - **Anonim kopya oluştur**: kişisel sütunlar maskelenmiş (Müşteri 1, 05xx xxx xx xx, "-", Örnek Firma) kopya.

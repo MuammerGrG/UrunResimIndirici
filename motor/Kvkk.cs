@@ -30,13 +30,16 @@ public static class Kvkk
 
     // =====================================================================================================
     //  SAKLANACAK TABLOLAR (izin listesi). Burada OLMAYAN her tablonun verisi imha edilir (bilinmeyenler dahil).
-    //  Saklananlar: kategoriler, ürünler, fiyatlar, porsiyonlar, opsiyonlar, ürün resimleri, hızlı satış butonları.
+    //  Saklananlar: kategoriler, ürünler, fiyatlar, porsiyonlar, opsiyonlar, ürün resimleri, hızlı satış butonları
+    //  ve ödeme yöntemi tanımları (tbl_odemetipi / payment_methods: Nakit, Kredi Kartı, yemek kartları ve hangilerinin
+    //  açık olduğu). Ödeme yöntemleri kişisel veri değil, işletmenin POS yapılandırmasıdır; kişi / kimlik taşımaz.
+    //  Ödeme İŞLEMLERİ (payments, adisyon, kasa) kişisel/ticari geçmiş olduğundan imha edilir.
     //  İmha edilenler (fikstürlerden ve Sql.cs / Satis.cs / Pro.cs'ten):
-    //    MySQL  : tbl_ayar (dükkân adı, telefon, adres), tbl_eleman (personel), tbl_odemetipi (ödeme ayarları)
+    //    MySQL  : tbl_ayar (dükkân adı, telefon, adres), tbl_eleman (personel)
     //             ve dökümdeki diğer her tablo (müşteri, sipariş, adisyon, kasa … gerçek dökümlerde bulunanlar).
     //    SQLite : settings (dükkân bilgisi, ayarlar), users (kullanıcı adı + PIN), members / member_adresleri (müşteri,
     //             adres), orders / order_items / payments (sipariş geçmişi), firmalar (e-fatura firmaları), shifts,
-    //             sms_history, printers / yazici_eslesme, payment_methods, silinen_kayitlar ve diğer her tablo.
+    //             sms_history, printers / yazici_eslesme, silinen_kayitlar ve diğer her tablo.
     // =====================================================================================================
 
     /// <summary>MySQL dökümleri (SiparişMatik .sql ve Satış .sql): saklanan tablo → boşaltılacak kişisel sütunlar.</summary>
@@ -53,6 +56,8 @@ public static class Kvkk
         // Hızlı satış butonları (Satış programı) ve butonlardaki ürünler
         ["tbl_hizlikategori"] = new[] { "hizlikategoripersonel", "hizlikategorisilpersonel" },
         ["tbl_hizlikategoriurun"] = new[] { "hizliurunpersonel", "hizliurunsilpersonel" },
+        // Ödeme yöntemi tanımları (kod, ad, seçili mi, sıra): işletme yapılandırması, kişisel veri değil
+        ["tbl_odemetipi"] = Array.Empty<string>(),
     };
 
     /// <summary>SiparişMatik Pro (SQLite): saklanan tablolar. Bu tablolarda da kişi adı taşıyan sütun çıkarsa boşaltılır.</summary>
@@ -63,6 +68,7 @@ public static class Kvkk
         "detaylar",            // opsiyon tanımları (Soğanlı, Soğansız …)
         "urun_detaylar",       // ürün ↔ opsiyon bağları
         "kategori_detaylar",   // kategori ↔ opsiyon bağları
+        "payment_methods",     // ödeme yöntemi tanımları (ad, açık mı): işletme yapılandırması, kişisel veri değil
     };
 
     /// <summary>Saklanan tablolarda bile kişi adı / kimlik taşıyan sütun adları.</summary>

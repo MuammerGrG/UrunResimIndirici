@@ -142,12 +142,13 @@ public class KvkkTestleri : IDisposable
         var t = Encoding.UTF8.GetString(metin);
         Assert.DoesNotContain("INSERT INTO `tbl_ayar`", t);
         Assert.DoesNotContain("INSERT INTO `tbl_eleman`", t);
-        Assert.DoesNotContain("INSERT INTO `tbl_odemetipi`", t);
+        // Ödeme yöntemi tanımları işletme yapılandırmasıdır (kişisel veri değil): saklanır
+        Assert.Contains("INSERT INTO `tbl_odemetipi` VALUES (1,'NAKIT','Nakit'", t);
         Assert.Contains("CREATE TABLE `tbl_ayar`", t);                       // yapı kalır, içe aktarılabilir
         Assert.Contains("INSERT INTO `tbl_urunkategori` VALUES (1,NULL,NULL,'N',1,'Eski Kategori'", t);
         foreach (var s in KisiselMetinler) Assert.DoesNotContain(s, t);
         Assert.Contains(sayac, x => x.tablo == "tbl_eleman" && x.satir == 2);
-        Assert.Contains(sayac, x => x.tablo == "tbl_odemetipi" && x.satir == 11);
+        Assert.DoesNotContain(sayac, x => x.tablo == "tbl_odemetipi");
 
         // CRLF ve Satış dökümü: personel adları boşalır, ürün / hızlı buton kalır, ";" içeren değer bozulmaz
         var crlf = Encoding.UTF8.GetString(Kvkk.SqlTemizleBayt(File.ReadAllBytes(Fx.Yol("test_dump_crlf.sql"))).metin);
@@ -168,8 +169,11 @@ public class KvkkTestleri : IDisposable
         var db = ProKopya();
         var sayac = Kvkk.SqliteTemizle(db);
         foreach (var t in new[] { "members", "member_adresleri", "orders", "order_items", "payments", "users", "settings", "firmalar",
-                     "shifts", "sms_history", "printers", "yazici_eslesme", "payment_methods" })
+                     "shifts", "sms_history", "printers", "yazici_eslesme" })
             Assert.Equal(0, Say(db, t));
+        Assert.Equal(4, Say(db, "payment_methods"));                        // ödeme yöntemi tanımları kalır
+        Assert.Equal("Yemek Kartı (Sodexo)", Tablo(db, "SELECT name FROM payment_methods WHERE id=3")[0]);
+        Assert.DoesNotContain(sayac, x => x.tablo == "payment_methods");
         Assert.Equal(1, Say(db, "categories"));
         Assert.Equal(2, Say(db, "products"));
         Assert.Equal(1, Say(db, "detaylar"));
