@@ -79,6 +79,12 @@
     else { b.textContent = `Hepsini indir (${n})`; b.disabled = T.mesgul || !n; }
   }
   const stokMu = (s) => !!s && !!s.saglayici && s.saglayici !== 'web';
+  // Dosya adı: uzun aramalar (ör. 300+ karakter) Windows'un 255 karakter sınırını aşıyordu → 80 karaktere, kelime sınırında kısalt
+  function tekAd(x) {
+    let a = guvenliAd(x);
+    if (a.length > 80) { a = a.slice(0, 80); const b = a.lastIndexOf(' '); if (b > 40) a = a.slice(0, b); }
+    return a.trim().replace(/[.\s]+$/, '');
+  }
   const hataYazi = (e) => String(e?.message || e || 'Bilinmeyen hata');
 
   // ---------------------------------------------------------------- arama
@@ -91,7 +97,7 @@
     if (!dahaFazla) {
       Object.assign(T, { sorgu, sayfa: 1, sonuclar: [], bitti: false });
       $('#tek-adaylar').innerHTML = '';
-      $('#tek-ad').value = guvenliAd(sorgu);
+      $('#tek-ad').value = tekAd(sorgu);
     } else T.sayfa++;
     $('#tek-daha').hidden = true;
     durum(dahaFazla ? 'Sonraki sayfa aranıyor…' : 'Aranıyor…');
@@ -177,7 +183,7 @@
       T.onizleme = o;
       $('#tek-buyuk').innerHTML = `<img alt="${kacis(s.baslik || T.sorgu)}" src="${resimUrl(o.yol)}">`;
       bilgiYaz(s, o);
-      if (!$('#tek-ad').value) $('#tek-ad').value = guvenliAd(T.sorgu || s.baslik || '');
+      if (!$('#tek-ad').value) $('#tek-ad').value = tekAd(T.sorgu || s.baslik || '');
     } catch (e) {
       if (no !== T.secim) return;
       $('#tek-buyuk').innerHTML = `<span class="ipucu hata">${kacis(hataYazi(e))}</span>`;
@@ -204,7 +210,7 @@
   $('#tek-kaydet').onclick = async () => {
     if (!T.onizleme) return;
     const u = uzanti();
-    const ad = guvenliAd($('#tek-ad').value || T.sorgu || 'resim') || 'resim';
+    const ad = tekAd($('#tek-ad').value || T.sorgu || 'resim') || 'resim';
     const hedef = await api.dosya.kaydetSec({
       baslik: 'Resmi kaydet', yol: ad + '.' + u,
       filtre: [{ name: u.toUpperCase(), extensions: u === 'jpg' ? ['jpg', 'jpeg'] : [u] }],
@@ -229,11 +235,11 @@
     if (!liste.length) return;
     const [klasor] = await api.dosya.ac({ baslik: `${liste.length} resmin indirileceği klasör`, yol: D.ayar.cikti || undefined, ozellik: ['openDirectory', 'createDirectory'] });
     if (!klasor) return;
-    const ad = guvenliAd($('#tek-ad').value || T.sorgu || 'resim') || 'resim';
+    const ad = tekAd($('#tek-ad').value || T.sorgu || 'resim') || 'resim';
     const hane = Math.max(2, String(liste.length).length);
     T.toplu = { dur: false };
     mesgul('hepsi');
-    let tamam = 0, hata = 0, sira = 0, sonYol = '';
+    let tamam = 0, hata = 0, sira = 0, sonYol = '', sonHata = '', tekrar = 0;
     try {
       for (let i = 0; i < liste.length; i++) {
         if (T.toplu.dur) break;
@@ -251,7 +257,16 @@
           tamam++; sonYol = r.yol;
         } catch (e) {
           hata++; sira--;   // numara boşta kalmasın
-          log(`  ✗ Tek Resim (${i + 1}/${liste.length}) indirilemedi: ${hataYazi(e)}`);
+          const h = hataYazi(e);
+          log(`  ✗ Tek Resim (${i + 1}/${liste.length}) indirilemedi: ${h}`);
+          // Aynı klasör/ad hatası her resimde tekrarlanır: 3 kez üst üste aynı hata → dur, boşuna 20 deneme yapma
+          const ozet = h.replace(/\d+/g, '#');
+          tekrar = ozet === sonHata ? tekrar + 1 : 1; sonHata = ozet;
+          if (tekrar >= 3 && !/HTTP|zaman aşımı|bağlan|indirilemedi|açılamadı|resim değil/i.test(h)) {
+            durum('Durdu: aynı hata 3 kez üst üste — ' + h, true);
+            log('  Toplu indirme durdu: klasör ya da dosya adıyla ilgili aynı hata üst üste tekrarlandı.');
+            T.toplu.dur = true;
+          }
         }
       }
       const durdu = T.toplu.dur;
@@ -299,7 +314,7 @@
   $('#tek-kutuphaneye').onclick = async () => {
     if (!T.onizleme) return;
     const kategori = $('#tek-kategori').value.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-    const ad = guvenliAd($('#tek-ad').value);
+    const ad = tekAd($('#tek-ad').value);
     if (!D.ayar.cikti) { durum('Önce Ayarlar → Klasörler\'den resim kütüphanesini seç.', true); return; }
     if (!kategori) { durum('Kategori seç ya da yaz.', true); $('#tek-kategori').focus(); return; }
     if (!ad) { durum('Ürün adını yaz.', true); $('#tek-ad').focus(); return; }
@@ -330,7 +345,7 @@
   function yerelSec(yol, ad) {
     if (!yol) return;
     const s = { yerelDosya: yol, kaynak: 'Kendi resmin', baslik: ad || yol.split(/[\\/]/).pop(), lisans: '', saglayici: '' };
-    if (!$('#tek-ad').value) $('#tek-ad').value = guvenliAd((ad || s.baslik).replace(/\.[a-z0-9]+$/i, ''));
+    if (!$('#tek-ad').value) $('#tek-ad').value = tekAd((ad || s.baslik).replace(/\.[a-z0-9]+$/i, ''));
     sec(s, null);
   }
   for (const alan of [$('#tek-birak'), $('#tek-onizleme')]) {
