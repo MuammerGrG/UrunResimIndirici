@@ -262,4 +262,16 @@ public class TekResimTestleri
         }
         finally { try { Directory.Delete(tmp, true); } catch { } }
     }
+
+    [Fact]
+    public void UzunDosyaAdiKisaltilirSiraNumarasiKalir()
+    {
+        var uzun = string.Join(" ", Enumerable.Repeat("Statue of Liberty sunset New York skyline", 10)) + "_01.jpg";
+        var y = TekResim.AdKisalt(Path.Combine("C:", "Resimler", uzun));
+        var ad = Path.GetFileName(y);
+        Assert.True(ad.Length <= 104, ad);
+        Assert.EndsWith("_01.jpg", ad);
+        Assert.DoesNotContain(" _01", ad);
+        Assert.Equal(Path.Combine("C:", "Resimler", "kisa_02.png"), TekResim.AdKisalt(Path.Combine("C:", "Resimler", "kisa_02.png")));
+    }
 }

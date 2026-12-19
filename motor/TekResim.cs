@@ -273,6 +273,22 @@ public static class TekResim
     }
 
     /// <summary>Hedef dosyanın uzantısını gerçek çıktı biçimine uydurur (ör. "a.jpg" + png → "a.png").</summary>
+    /// <summary>Windows'ta dosya adı en fazla 255 karakter: çok uzun adları 100 karaktere (kelime sınırında) kısaltır.</summary>
+    public static string AdKisalt(string hedef, int azami = 100)
+    {
+        var ad = Path.GetFileNameWithoutExtension(hedef);
+        if (ad.Length <= azami) return hedef;
+        // sondaki _01 gibi sıra numarası korunur
+        var m = System.Text.RegularExpressions.Regex.Match(ad, @"_\d+$");
+        var ek = m.Success ? m.Value : "";
+        var govde = ad[..^ek.Length];
+        var kes = govde[..Math.Min(govde.Length, azami - ek.Length)];
+        var b = kes.LastIndexOf(' ');
+        if (b > azami / 2) kes = kes[..b];
+        kes = kes.TrimEnd('.', ' ');
+        return Path.Combine(Path.GetDirectoryName(hedef) ?? "", kes + ek + Path.GetExtension(hedef));
+    }
+
     public static string UzantiUydur(string hedef, string uzanti)
     {
         var e = Path.GetExtension(hedef).TrimStart('.').ToLowerInvariant();
@@ -618,6 +634,7 @@ public static class TekResim
                 var veri = await Kaynak(a, c);
                 var (cikti, uzanti) = Isle(veri, boyutlandir, dolgu, bicim);
                 hedef = hedef.Length == 0 ? Path.Combine(GeciciKlasor(), $"tek_{Guid.NewGuid():N}.{uzanti}") : UzantiUydur(hedef, uzanti);
+                hedef = AdKisalt(hedef);
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(hedef)));
                 await File.WriteAllBytesAsync(hedef, cikti, c.T);
                 using var son = Resim.Coz(cikti);
