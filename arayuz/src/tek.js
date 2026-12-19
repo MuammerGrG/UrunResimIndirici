@@ -11,6 +11,7 @@
     arama: 0,          // eski cevapları atmak için sayaç
     secim: 0,
     mesgul: false,
+    toplu: null,       // hepsini indir sürerken {dur: false}
   };
   const STOK_ANAHTAR = ['pexelsAnahtar', 'pixabayAnahtar'];
   const WEB_NOT = 'Web resimlerinin lisansı bilinmez; ticari kullanmadan önce sahibinden izin al.';
@@ -58,7 +59,8 @@
   }
   function mesgul(m) {
     T.mesgul = !!m;
-    $('#tek-ara').disabled = !!m && m === 'ara';
+    $('#tek-ara').disabled = !!m && (m === 'ara' || m === 'hepsi');
+    $('#tek-daha').disabled = m === 'hepsi';
     dugmeler();
   }
   function dugmeler() {
@@ -67,6 +69,14 @@
     $('#tek-pano').disabled = !var_;
     $('#tek-kutuphaneye').disabled = !var_;
     $('#tek-atif-kopyala').disabled = !T.onizleme || !stokMu(T.secili);
+    hepsiDugmesi();
+  }
+  function hepsiDugmesi() {
+    const b = $('#tek-hepsi');
+    const n = T.sonuclar.length;
+    b.hidden = !n && !T.toplu;
+    if (T.toplu) { b.textContent = 'Durdur'; b.disabled = false; b.classList.remove('birincil'); }
+    else { b.textContent = `Hepsini indir (${n})`; b.disabled = T.mesgul || !n; }
   }
   const stokMu = (s) => !!s && !!s.saglayici && s.saglayici !== 'web';
   const hataYazi = (e) => String(e?.message || e || 'Bilinmeyen hata');
@@ -98,6 +108,7 @@
       adaylariCiz(yeni);
       T.bitti = !yeni.length;
       $('#tek-daha').hidden = T.bitti;
+      hepsiDugmesi();
       durum(T.sonuclar.length ? `${T.sonuclar.length} resim${T.bitti ? ', başka sonuç yok' : ''}.` : 'Sonuç bulunamadı. Başka bir kelime ya da kaynak dene.');
       $('#b-tek').textContent = sorgu.length > 26 ? sorgu.slice(0, 25) + '…' : sorgu;
     } catch (e) {
@@ -177,8 +188,7 @@
   }
 
   // ---------------------------------------------------------------- kaydet / pano / kütüphane
-  function ciktiArg() {
-    const s = T.secili;
+  function ciktiArg(s = T.secili) {
     const a = {
       ...kaynakArg(s), bicim: $('#tek-bicim').value, boyutlandir: $('#tek-boyutlandir').checked, dolgu: $('#tek-dolgu').checked,
       atifDosyasi: $('#tek-atif-dosya').checked,
@@ -208,6 +218,50 @@
       sonucGoster(`Kaydedildi (${r.genislik}×${r.yukseklik}).`, r.yol);
     } catch (e) { durum(hataYazi(e), true); log('Tek Resim: ' + hataYazi(e)); }
     finally { mesgul(false); }
+  };
+
+  // ---------------------------------------------------------------- hepsini indir
+  // Ekranda listelenen bütün sonuçlar sırayla seçilen klasöre indirilir: <klasör>/<ad>_01.jpg, _02 …
+  // Biçim / boyutlandırma / atıf seçenekleri tek kayıttakiyle aynıdır. Var olan dosyaların üzerine yazılmaz.
+  $('#tek-hepsi').onclick = async () => {
+    if (T.toplu) { T.toplu.dur = true; $('#tek-hepsi').disabled = true; durum('Durduruluyor… (süren indirme bitince)'); return; }
+    const liste = T.sonuclar.slice();
+    if (!liste.length) return;
+    const [klasor] = await api.dosya.ac({ baslik: `${liste.length} resmin indirileceği klasör`, yol: D.ayar.cikti || undefined, ozellik: ['openDirectory', 'createDirectory'] });
+    if (!klasor) return;
+    const ad = guvenliAd($('#tek-ad').value || T.sorgu || 'resim') || 'resim';
+    const hane = Math.max(2, String(liste.length).length);
+    T.toplu = { dur: false };
+    mesgul('hepsi');
+    let tamam = 0, hata = 0, sira = 0, sonYol = '';
+    try {
+      for (let i = 0; i < liste.length; i++) {
+        if (T.toplu.dur) break;
+        // Boş bir sıra numarası bul (önceki indirmelerin üzerine yazma)
+        let yol;
+        do {
+          sira++;
+          const temel = await api.yol.birlestir(klasor, `${ad}_${String(sira).padStart(hane, '0')}`);
+          const varMi = (await Promise.all(['jpg', 'png'].map((u) => api.dosya.var(`${temel}.${u}`)))).some(Boolean);
+          yol = varMi ? null : temel + '.jpg';
+        } while (!yol);
+        durum(`İndiriliyor ${i + 1}/${liste.length}… (${tamam} tamam${hata ? `, ${hata} olmadı` : ''})`);
+        try {
+          const r = await motor('tek_kaydet', { ...ciktiArg(liste[i]), hedef: yol }, { sessiz: true });
+          tamam++; sonYol = r.yol;
+        } catch (e) {
+          hata++; sira--;   // numara boşta kalmasın
+          log(`  ✗ Tek Resim (${i + 1}/${liste.length}) indirilemedi: ${hataYazi(e)}`);
+        }
+      }
+      const durdu = T.toplu.dur;
+      log(`  ✓ Tek Resim: ${tamam}/${liste.length} resim indirildi → ${klasor}` + (hata ? ` (${hata} resim açılmadı/indirilemedi)` : '') + (durdu ? ' — durduruldu' : ''));
+      const m = `${tamam} resim indirildi${hata ? `, ${hata} tanesi olmadı` : ''}${durdu ? ' (durduruldu)' : ''}.`;
+      if (tamam) sonucGoster(m, sonYol || klasor); else durum(m, true);
+    } finally {
+      T.toplu = null;
+      mesgul(false);
+    }
   };
 
   $('#tek-pano').onclick = async () => {

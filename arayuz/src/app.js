@@ -711,6 +711,7 @@ function formuDoldur() {
 // ------------------------------------------------------------------ güncelleme
 api.guncelleme.olay((g) => {
   const k = $('#guncelleme');
+  if (g.durum === 'kuruluyor') { oturumKaydet(); return; }
   if (g.durum === 'iniyor') { k.hidden = false; k.innerHTML = `Yeni sürüm iniyor… %${g.yuzde}`; }
   else if (g.durum === 'var') { k.hidden = false; k.textContent = `v${g.surum} indiriliyor…`; log(`Yeni sürüm bulundu: v${g.surum}`); }
   else if (g.durum === 'hazir') {

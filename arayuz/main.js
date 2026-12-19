@@ -281,6 +281,31 @@ function pencereAc() {
 
 // ------------------------------------------------------------------ güncelleme
 let guncelleyici = null;
+let guncellemeSoruldu = false;
+// Yeni sürüm inince üstteki küçük şerit gözden kaçıyordu: Windows bildirimi + açık bir soru penceresi
+async function guncellemeHazir(surum) {
+  if (guncellemeSoruldu) return;
+  guncellemeSoruldu = true;
+  try {
+    const { Notification } = require('electron');
+    if (Notification.isSupported()) {
+      const n = new Notification({ title: 'Ürün Resim İndirici', body: `v${surum} indirildi. Kurmak için programı yeniden başlat.` });
+      n.on('click', () => { if (pencere) { if (pencere.isMinimized()) pencere.restore(); pencere.focus(); } });
+      n.show();
+    }
+  } catch { /* bildirim yoksa pencereyle devam */ }
+  if (!pencere) return;
+  const r = await dialog.showMessageBox(pencere, {
+    type: 'info', title: 'Güncelleme hazır',
+    message: `Yeni sürüm v${surum} indirildi.`,
+    detail: 'Şimdi yeniden başlatırsan kurulup açılır. "Sonra" dersen program kapanırken kendiliğinden kurulur.\nSüren bir indirme ya da işlem varsa önce onu bitir.',
+    buttons: ['Şimdi yeniden başlat', 'Sonra'], defaultId: 0, cancelId: 1, noLink: true,
+  });
+  if (r.response === 0) {
+    try { pencere?.webContents.send('guncelleme', { durum: 'kuruluyor' }); } catch { /* */ }
+    setTimeout(() => guncelleyici?.quitAndInstall(false, true), 400);
+  }
+}
 function guncellemeKur() {
   if (!app.isPackaged) return;
   try {
@@ -292,9 +317,14 @@ function guncellemeKur() {
   guncelleyici.on('update-available', (i) => gonder('var', { surum: i.version, notlar: notTemizle(i.releaseNotes) }));
   guncelleyici.on('update-not-available', () => gonder('guncel'));
   guncelleyici.on('download-progress', (p) => gonder('iniyor', { yuzde: Math.round(p.percent) }));
-  guncelleyici.on('update-downloaded', (i) => gonder('hazir', { surum: i.version, notlar: notTemizle(i.releaseNotes) }));
+  guncelleyici.on('update-downloaded', (i) => {
+    gonder('hazir', { surum: i.version, notlar: notTemizle(i.releaseNotes) });
+    guncellemeHazir(i.version);
+  });
   guncelleyici.on('error', (e) => { logDosya('Güncelleme: ' + String(e?.message || e).split('\n')[0]); gonder('hata', { mesaj: String(e?.message || e).slice(0, 200) }); });
   setTimeout(() => guncelleyici.checkForUpdates().catch(() => {}), 4000);
+  // Program uzun süre açık kalırsa da yeni sürüm fark edilsin: 3 saatte bir denetle
+  setInterval(() => { if (!guncellemeSoruldu) guncelleyici.checkForUpdates().catch(() => {}); }, 3 * 60 * 60 * 1000);
 }
 function notTemizle(n) {
   const metin = Array.isArray(n) ? n.map((x) => x.note || '').join('\n') : String(n || '');
