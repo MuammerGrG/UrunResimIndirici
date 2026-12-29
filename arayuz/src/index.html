@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' resim: data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' resim: data: https:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Ürün Resim İndirici</title>
 <link rel="stylesheet" href="../node_modules/@fontsource/bricolage-grotesque/600.css">
 <link rel="stylesheet" href="../node_modules/@fontsource/bricolage-grotesque/800.css">
@@ -364,7 +364,7 @@
               <button class="tehlike" id="btn-kvkk-suresi-dolan">Süresi dolanları şimdi imha et</button>
             </div>
           </div>
-          <p class="ipucu">Müşteri veritabanı ve SQL kopyaları firma arşivinde şifreli (AES-GCM, anahtar Windows hesabına bağlı) tutulur. Son işten sonra saklama süresi (en fazla 180 gün) dolunca açılışta kişisel veriler geri dönüşsüz imha edilir; kategoriler, ürünler, fiyatlar, porsiyonlar, opsiyonlar ve resimler kalır. Teslim klasörüne ve POS programının canlı veritabanına dokunulmaz.</p>
+          <p class="ipucu">Müşteri veritabanı ve SQL kopyaları firma arşivinde şifreli (AES-GCM, anahtar Windows hesabına bağlı) tutulur. Son işten sonra saklama süresi (en fazla 180 gün) dolunca açılışta kişisel veriler geri dönüşsüz imha edilir; kategoriler, ürünler, fiyatlar, porsiyonlar, opsiyonlar ve resimler kalır. "Elle" yazan klasörleri program oluşturmadı: onlar yalnızca sen istersen imha edilir. Teslim klasörüne ve POS programının canlı veritabanına dokunulmaz.</p>
           <div class="temizlik-kutu">
             <table class="temizlik-tablo">
               <thead><tr><th>Firma</th><th>Son iş</th><th>Kalan</th><th>Dosyalar</th><th></th></tr></thead>

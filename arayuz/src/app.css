@@ -93,7 +93,8 @@ textarea.kod { font: 13px/1.55 var(--kod); tab-size: 2; }
 
 /* ------------------------------------------------ iskelet */
 .uygulama { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100vh; }
-.ana { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
+/* minmax(0, …): yoksa alttaki kayıt satırı uzayınca bütün sayfa pencereden taşar, sağdaki butonlar görünmez */
+.ana { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
 
 /* ------------------------------------------------ fiş şeridi */
 .fis {
@@ -102,9 +103,9 @@ textarea.kod { font: 13px/1.55 var(--kod); tab-size: 2; }
   display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; scrollbar-width: thin;
   border-radius: var(--r) var(--r) 0 0;
 }
-/* yırtık fiş kenarı */
-.fis::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: -10px; height: 10px;
+/* yırtık fiş kenarı (şeridin içinde olursa kaydırma alanına sayılır ve gereksiz kaydırma çubuğu çıkarır) */
+.uygulama::after {
+  content: ""; position: fixed; left: 14px; width: 234px; bottom: 12px; height: 10px;
   background: linear-gradient(-45deg, transparent 6px, var(--fis) 0) 0 0 / 12px 10px repeat-x,
               linear-gradient(45deg, transparent 6px, var(--fis) 0) 0 0 / 12px 10px repeat-x;
 }

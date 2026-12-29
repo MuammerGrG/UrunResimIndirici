@@ -15,11 +15,16 @@
     "@fontsource/bricolage-grotesque": "5.1.0",
     "@fontsource/figtree": "5.1.1",
     "@fontsource/jetbrains-mono": "5.1.1",
-    "electron-updater": "6.3.9"
+    "electron-updater": "6.8.11"
   },
   "devDependencies": {
-    "electron": "33.4.11",
-    "electron-builder": "25.1.8"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   },
   "build": {
     "appId": "com.muammergrg.urunresimindirici",
@@ -45,6 +50,12 @@
         "to": "motor/Motor.exe"
       }
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
     "win": {
       "target": [
         "nsis"
