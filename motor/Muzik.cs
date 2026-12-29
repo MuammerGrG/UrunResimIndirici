@@ -21,6 +21,11 @@ public static class Muzik
     // Sürümlerle birlikte yayınlanan SHA-256 listeleri: indirilen dosya taşınmadan / açılmadan önce doğrulanır
     public const string YtDlpOzetUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
     public const string FfmpegOzetUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256";
+    // YouTube, indirme adreslerini bir JavaScript bulmacasıyla gizler; yt-dlp bunu çözmek için bir JavaScript çalıştırıcı ister
+    // (yt-dlp wiki: EJS). deno.exe yt-dlp.exe ile aynı klasördeyse kendiliğinden kullanılır; dosya ve ağ izni verilmeden çalışır.
+    public const string DenoZip = "deno-x86_64-pc-windows-msvc.zip";
+    public const string DenoUrl = "https://github.com/denoland/deno/releases/latest/download/" + DenoZip;
+    public const string DenoOzetUrl = DenoUrl + ".sha256sum";
 
     public static readonly Dictionary<string, string> Ulkeler = new()
     {
@@ -246,7 +251,11 @@ public static class Muzik
             if (m.Success && string.Equals(Path.GetFileName(m.Groups[2].Value.Trim()), dosyaAdi, StringComparison.OrdinalIgnoreCase))
                 return m.Groups[1].Value.ToLowerInvariant();
         }
-        return null;
+        // PowerShell Get-FileHash biçimi (Deno'nun Windows dosyası): "Hash : …" ve "Path : C:\…\dosya.zip" satırları
+        var ozet = Regex.Match(liste ?? "", @"^Hash\s*:\s*([0-9a-fA-F]{64})\s*$", RegexOptions.Multiline);
+        var yol = Regex.Match(liste ?? "", @"^Path\s*:\s*(.+?)\s*$", RegexOptions.Multiline);
+        return ozet.Success && yol.Success && string.Equals(yol.Groups[1].Value.Replace('\\', '/').Split('/')[^1], dosyaAdi, StringComparison.OrdinalIgnoreCase)
+            ? ozet.Groups[1].Value.ToLowerInvariant() : null;
     }
 
     static async Task<string> BeklenenOzet(string listeUrl, string dosyaAdi, CancellationToken t)
@@ -328,9 +337,33 @@ public static class Muzik
                 try { File.Delete(zip); } catch { }
                 if (!File.Exists(ff)) throw new HataMesaji("ffmpeg arşivinde ffmpeg.exe bulunamadı.");
             }
+            await DenoHazirla(k, log, ilerleme, t);
         }
         finally { AracKilit.Release(); }
         return (yt, k);
+    }
+
+    /// <summary>deno.exe'yi hazırlar (45 günde bir yenilenir). İndirilemezse iş durmaz: bazı şarkılar onsuz da iner.</summary>
+    static async Task DenoHazirla(string k, Action<string> log, Action<string, double?> ilerleme, CancellationToken t)
+    {
+        var deno = Path.Combine(k, "deno.exe");
+        if (File.Exists(deno) && (DateTime.Now - File.GetLastWriteTime(deno)).TotalDays <= 45) return;
+        try
+        {
+            log(File.Exists(deno) ? "Deno güncelleniyor…" : "İlk kullanım: YouTube için Deno indiriliyor (GitHub, ~45 MB, bir kez)…");
+            var zip = Path.Combine(k, "deno.zip");
+            await Indir(DenoUrl, zip, ilerleme, "Deno", await BeklenenOzet(DenoOzetUrl, DenoZip, t), t);
+            using (var z = ZipFile.OpenRead(zip))
+                (z.GetEntry("deno.exe") ?? throw new HataMesaji("Deno arşivinde deno.exe yok.")).ExtractToFile(deno + ".yeni", true);
+            File.Move(deno + ".yeni", deno, true);
+            File.SetLastWriteTime(deno, DateTime.Now);
+            try { File.Delete(zip); } catch { }
+        }
+        catch (Exception e) when (!t.IsCancellationRequested)
+        {
+            log(File.Exists(deno) ? "  Deno güncellenemedi, eskisi kullanılacak: " + e.Message
+                : "  Uyarı: Deno indirilemedi, YouTube bazı şarkıları vermeyebilir: " + e.Message);
+        }
     }
 
     // ================================================================== süreç
@@ -425,6 +458,7 @@ public static class Muzik
     {
         var args = new List<string>(Ortak) { "-J", "--flat-playlist", "--skip-download" };
         if (sinir > 0) { args.Add("--playlist-items"); args.Add($"1-{sinir}"); }
+        args.Add("--");              // adres / arama hiçbir zaman seçenek sayılmasın
         args.Add(hedef);
         var cikti = new StringBuilder();
         var hata = new List<string>();
@@ -702,7 +736,7 @@ public static class Muzik
         {
             "--newline", "--no-playlist", "--no-part", "-f", "bestaudio/best",
             "-x", "--audio-format", "mp3", "--audio-quality", kalite + "K", "--embed-metadata",
-            "-o", Path.Combine(klasor, dosyaAdi.Replace("%", "%%") + ".%(ext)s"),
+            "-o", Path.Combine(klasor, dosyaAdi).Replace("%", "%%") + ".%(ext)s",   // klasör adındaki % de kaçırılır
         };
         if (ffKlasor != null) { args.Add("--ffmpeg-location"); args.Add(ffKlasor); }
         args.Add("--");

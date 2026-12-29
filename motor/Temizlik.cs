@@ -66,6 +66,62 @@ public static class Temizlik
         return yol.EndsWith(Arsiv.Uzanti, StringComparison.OrdinalIgnoreCase) && Eslesir(_kaynak, yol[..^Arsiv.Uzanti.Length]);
     }
 
+    // ------------------------------------------------------------------ uygulamanın kendi geçici dosyaları
+    static readonly Regex CozulmusGunluk = new(@"^urun_log_\d{4}-\d{2}-\d{2}\.txt$", RegexOptions.CultureInvariant);
+    static readonly Regex KolajGecici = new(@"^urun_kolaj_[0-9a-f]{32}\.jpg$", RegexOptions.CultureInvariant);
+
+    /// <summary>"Günlüğü aç" düğmesinin %TEMP%'e çözdüğü DÜZ günlükler (dükkân adları geçebilir, KVKK): açılışta ve kapanışta silinir.</summary>
+    public static int CozulmusGunlukleriSil(string gecici = null)
+    {
+        int n = 0;
+        try
+        {
+            foreach (var f in Directory.GetFiles(gecici ?? Path.GetTempPath(), "urun_log_*.txt"))
+                if (CozulmusGunluk.IsMatch(Path.GetFileName(f))) try { File.Delete(f); n++; } catch { }
+        }
+        catch { }
+        return n;
+    }
+
+    /// <summary>
+    /// Açılışta, %TEMP%'te unutulmuş kendi geçici dosyalarımız. Yalnızca adı uygulamanın verdiği kalıba birebir uyanlar silinir:
+    /// çözülmüş günlükler (hemen), yarıda kalmış Pro veritabanı kopyası dbresim_* (müşteri verisi, 1 saatten eskiyse),
+    /// açılmış zip / PDF sayfaları, Tek Resim önizlemeleri ve kolajlar (2 günden eskiyse).
+    /// </summary>
+    public static int EskiGecicileriSil(string gecici = null)
+    {
+        gecici ??= Path.GetTempPath();
+        int n = CozulmusGunlukleriSil(gecici);
+        static bool Eski(DateTime utc, int saat) => utc < DateTime.UtcNow.AddHours(-saat);
+        try
+        {
+            foreach (var d in Directory.GetDirectories(gecici))
+            {
+                var ad = Path.GetFileName(d);
+                int saat = DbResim.GeciciMi(ad) ? 1 : PdfGecici.IsMatch(ad) || ZipGecici.IsMatch(ad) ? 48 : 0;
+                if (saat == 0 || !Eski(Directory.GetLastWriteTimeUtc(d), saat)) continue;
+                try { KlasorSil(d); n++; } catch { }
+            }
+            var tek = Path.Combine(gecici, "urun_tek_resim");
+            foreach (var f in Directory.GetFiles(gecici, "urun_kolaj_*.jpg").Where(f => KolajGecici.IsMatch(Path.GetFileName(f)))
+                         .Concat(Directory.Exists(tek) ? Directory.GetFiles(tek) : Array.Empty<string>()))
+                try { if (Eski(File.GetLastWriteTimeUtc(f), 48)) { File.Delete(f); n++; } } catch { }
+        }
+        catch { }
+        return n;
+    }
+
+    /// <summary>Klasörü içindekilerle siler; salt okunur dosya varsa özniteliği kaldırıp bir kez daha dener.</summary>
+    static void KlasorSil(string yol)
+    {
+        try { Directory.Delete(yol, true); }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+        {
+            foreach (var f in Klasor.TumDosyalar(yol)) try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
+            Directory.Delete(yol, true);
+        }
+    }
+
     /// <summary>Bu dosya/klasör ne olursa olsun listelenmez ve silinmez.</summary>
     public static bool Korunan(string yol)
     {
@@ -261,7 +317,7 @@ public static class Temizlik
                     Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
             return;
         }
-        if (Directory.Exists(yol)) Directory.Delete(yol, true);
+        if (Directory.Exists(yol)) KlasorSil(yol);
         else if (File.Exists(yol))
         {
             try { File.SetAttributes(yol, FileAttributes.Normal); } catch { }

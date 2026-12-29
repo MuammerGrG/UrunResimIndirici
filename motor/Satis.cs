@@ -56,9 +56,9 @@ public static class Satis
         CancellationToken iptal = default)
     {
         log ??= _ => { };
-        if (fiyat <= 0) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
+        if (!(fiyat > 0) || !double.IsFinite(fiyat)) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
         Sql.KaynakCiktiDenetle(dumpYolu, ciktiYolu);
-        var (dump, crlf) = Sql.DumpOku(dumpYolu);
+        var (dump, crlf) = Sql.DumpOku(dumpYolu, out var kod);
         List<Sutun> Sut(string t)
         {
             try { return Sql.SutunlariBul(dump, t); }
@@ -130,9 +130,9 @@ public static class Satis
         // eski veriler silinir, yenileri yazılır
         foreach (var (tablo, satirlar) in new[] { (KategoriTablo, kSatir), (UrunTablo, uSatir), (HizliKategoriTablo, hkSatir), (HizliUrunTablo, huSatir) })
             dump = Sql.BolumuDoldur(dump, tablo, satirlar);
-        dump = Sql.EskiInsertleriDuzelt(dump);
+        dump = Sql.EskiInsertleriDuzelt(dump, kod);
         foreach (var (tablo, n) in new[] { (KategoriTablo, katSira.Count), (UrunTablo, uid), (HizliKategoriTablo, katSira.Count), (HizliUrunTablo, bid) })
-            dump = Regex.Replace(dump, @"(CREATE TABLE\s+`?" + Regex.Escape(tablo) + @"`?\s*\(.*?\n\)[^;]*?AUTO_INCREMENT=)\d+",
+            dump = Regex.Replace(dump, @"(CREATE TABLE\s+(?:IF NOT EXISTS\s+)?`?" + Regex.Escape(tablo) + @"`?\s*\(.*?\n\)[^;]*?AUTO_INCREMENT=)\d+",
                 m => m.Groups[1].Value + (n + 1), RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(ciktiYolu)));

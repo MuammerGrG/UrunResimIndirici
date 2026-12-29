@@ -39,19 +39,24 @@ public static class Sql
     const RegexOptions CII = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
 
     // ------------------------------------------------------------ dump okuma
-    public static (string metin, bool crlf) DumpOku(string yol)
+    public static (string metin, bool crlf) DumpOku(string yol) => DumpOku(yol, out _);
+
+    /// <param name="kod">Dökümün okunduğu kodlama: UTF-8, değilse 1254, o da olmazsa Latin1 (içinde ham resim baytları vardır).</param>
+    public static (string metin, bool crlf) DumpOku(string yol, out Encoding kod)
     {
         var ham = File.ReadAllBytes(yol);
         string metin;
+        kod = new UTF8Encoding(false, true);
         try
         {
             var bas = ham.Length >= 3 && ham[0] == 0xEF && ham[1] == 0xBB && ham[2] == 0xBF ? 3 : 0;
-            metin = new UTF8Encoding(false, true).GetString(ham, bas, ham.Length - bas);
+            metin = kod.GetString(ham, bas, ham.Length - bas);
         }
         catch (DecoderFallbackException)
         {
-            try { metin = Encoding.GetEncoding(1254, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(ham); }
-            catch (DecoderFallbackException) { metin = Encoding.Latin1.GetString(ham); }
+            kod = Encoding.GetEncoding(1254, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+            try { metin = kod.GetString(ham); }
+            catch (DecoderFallbackException) { kod = Encoding.Latin1; metin = kod.GetString(ham); }
         }
         bool crlf = false;
         for (int i = 0; i + 1 < Math.Min(ham.Length, 5000); i++)
@@ -61,7 +66,7 @@ public static class Sql
 
     public static List<Sutun> SutunlariBul(string dump, string tablo)
     {
-        var m = Regex.Match(dump, @"CREATE TABLE\s+`?" + Regex.Escape(tablo) + @"`?\s*\((.*?)\n\)\s*[^;]*;", CII | RegexOptions.Singleline);
+        var m = Regex.Match(dump, @"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?`?" + Regex.Escape(tablo) + @"`?\s*\((.*?)\n\)\s*[^;]*;", CII | RegexOptions.Singleline);
         if (!m.Success) throw new HataMesaji($"Dump içinde '{tablo}' tablosu bulunamadı.");
         var sutunlar = new List<Sutun>();
         foreach (var satir in Py.SplitLines(m.Groups[1].Value))
@@ -173,6 +178,53 @@ public static class Sql
         return sonuc;
     }
 
+    // ------------------------------------------------------------ INSERT deyimleri
+    /// <summary>
+    /// Satır başındaki INSERT / REPLACE deyimlerini (tablo null: hepsini) sırayla <paramref name="isle"/>'ye verir ve dönenle değiştirir;
+    /// null dönerse deyim, ardındaki boş satırlarla birlikte silinir. MySQL-Front ve mysqldump deyimi tek satıra, HeidiSQL ve
+    /// phpMyAdmin her kaydı ayrı satıra yazar: bu yüzden satır sonuna değil, tırnak dışındaki ilk ';'e bakılır.
+    /// </summary>
+    internal static string InsertleriDegistir(string dump, string tablo, Func<string, string> isle)
+    {
+        var ara = new Regex(@"^[ \t]*(?:INSERT|REPLACE)\s+(?:IGNORE\s+)?INTO\s+" + (tablo == null ? "" : @"[`""]?" + Regex.Escape(tablo) + @"[`""]?(?=[\s(])"),
+            CII | RegexOptions.Multiline);
+        StringBuilder sb = null;
+        int son = 0;
+        for (var m = ara.Match(dump); m.Success; m = ara.Match(dump, son))
+        {
+            int e = DeyimSonu(dump, m.Index + m.Length);
+            var yeni = isle(dump.Substring(m.Index, e - m.Index));
+            sb ??= new StringBuilder(dump.Length);
+            sb.Append(dump, son, m.Index - son).Append(yeni);
+            son = e;
+            if (yeni != null) continue;
+            int j = e;
+            while (j < dump.Length && char.IsWhiteSpace(dump[j])) j++;
+            son = j == dump.Length ? j : Math.Max(e, dump.LastIndexOf('\n', j - 1, j - e) + 1);
+        }
+        return sb == null ? dump : sb.Append(dump, son, dump.Length - son).ToString();
+    }
+
+    /// <summary>Tırnak dışındaki ilk ';' (dahil) ya da metnin sonu.</summary>
+    static int DeyimSonu(string s, int i)
+    {
+        char tirnak = '\0';
+        for (; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (tirnak != '\0')
+            {
+                if (c == '\\' && tirnak != '`') i++;
+                else if (c == tirnak) tirnak = '\0';            // '' (ikilenmiş tırnak) kapanıp hemen yeniden açılır
+            }
+            else if (c is '\'' or '"' or '`') tirnak = c;
+            else if (c == ';') return i + 1;
+        }
+        return s.Length;
+    }
+
+    static readonly Regex OdemeInsert = new(@"^(\s*INSERT\s+(?:IGNORE\s+)?INTO\s+[`""]?tbl_odemetipi[`""]?(?:\s*\([^)]*\))?\s+VALUES\s*)(.*);\z", CII | RegexOptions.Singleline);
+
     public static string OdemeTipleriniSec(string dump, IList<string> kodlar, Action<string> log)
     {
         List<string> sut;
@@ -185,8 +237,10 @@ public static class Sql
         }
         int iKod = sut.IndexOf("odemekod"), iSec = sut.IndexOf("odemesec"), iGizle = sut.IndexOf("odemegizle");
         var secilen = new List<string>();
-        dump = Regex.Replace(dump, @"^(INSERT INTO `tbl_odemetipi`(?:\s*\([^)]*\))?\s+VALUES\s*)(.*);[ \t]*$", m =>
+        dump = InsertleriDegistir(dump, "tbl_odemetipi", deyim =>
         {
+            var m = OdemeInsert.Match(deyim);
+            if (!m.Success) return deyim;
             var yeni = new List<string>();
             foreach (var d in DemetleriAyir(m.Groups[2].Value))
             {
@@ -200,7 +254,7 @@ public static class Sql
                 yeni.Add("(" + string.Join(",", alan) + ")");
             }
             return m.Groups[1].Value + string.Join(",", yeni) + ";";
-        }, CI | RegexOptions.Multiline);
+        });
         if (secilen.Count > 0) log("Ödeme tipleri seçili: " + string.Join(", ", secilen));
         var eksik = kodlar.Where(k => !secilen.Contains(k)).ToList();
         if (eksik.Count > 0) log("Uyarı: dump'ta bulunamayan ödeme tipi: " + string.Join(", ", eksik));
@@ -239,7 +293,7 @@ public static class Sql
     }
 
     // ------------------------------------------------------------ eski satırlardaki Türkçe
-    static readonly Regex Literal = new(@"'((?:[^'\\]|\\.|'')*)'", CI);
+    static readonly Regex Literal = new(@"(\b_binary\s*)?'((?:[^'\\]|\\.|'')*)'", CII | RegexOptions.Singleline);
     static readonly Regex Kacis = new(@"\\(.)", CI | RegexOptions.Singleline);
 
     public static string Coz(string ic)
@@ -251,23 +305,24 @@ public static class Sql
         });
     }
 
-    public static string EskiInsertleriDuzelt(string dump)
-    {
-        var satirlar = dump.Split('\n');
-        for (int i = 0; i < satirlar.Length; i++)
+    /// <summary>Kalan INSERT'lerdeki Türkçe metinler, içe aktaranın karakter setinden etkilenmesin diye CONVERT(0x… USING utf8) olur.
+    /// mysqldump'ın _binary '…' ham baytları metin değildir: olduğu gibi 0x… yazılır (yoksa logo gibi resimler bozulur).</summary>
+    public static string EskiInsertleriDuzelt(string dump, Encoding kod = null) =>
+        InsertleriDegistir(dump, null, deyim => Literal.Replace(deyim, m =>
         {
-            var s = satirlar[i];
-            if (!Py.Upper(Py.LStripWs(s)).StartsWith("INSERT INTO", StringComparison.Ordinal)) continue;
-            satirlar[i] = Literal.Replace(s, m => AsciiDisi(m.Groups[1].Value) ? Metin.HexMetin(Coz(m.Groups[1].Value)) : m.Value);
-        }
-        return string.Join("\n", satirlar);
-    }
+            var ic = m.Groups[2].Value;
+            if (!AsciiDisi(ic)) return m.Value;
+            var metin = Coz(ic);
+            if (m.Groups[1].Success) return "0x" + Convert.ToHexString((kod ?? Encoding.UTF8).GetBytes(metin));
+            // Ham resim baytları yüzünden bütün dosya 1254 / Latin1 okunduysa UTF-8 yazılmış metinler geri düzeltilir
+            return Metin.HexMetin(kod is null or UTF8Encoding ? metin : DbResim.Utf8Onar(metin));
+        }));
 
     // ------------------------------------------------------------ veri bölümünü doldurma
     public static string BolumuDoldur(string dump, string tablo, List<string> satirlar)
     {
         var t = Regex.Escape(tablo);
-        dump = Regex.Replace(dump, @"^INSERT INTO `?" + t + @"`?\s.*?;\s*$\n?", "", CII | RegexOptions.Multiline);
+        dump = InsertleriDegistir(dump, tablo, _ => null);
         var blok = string.Join("\n", satirlar) + "\n";
         var baslik = Regex.Match(dump, @"^#\s*Data for table [`""]?" + t + @"[`""]?\s*\n#\s*\n\n?", CII | RegexOptions.Multiline);
         if (baslik.Success)
@@ -275,7 +330,7 @@ public static class Sql
             int son = baslik.Index + baslik.Length;
             return dump.Substring(0, son) + blok + dump.Substring(son);
         }
-        var ct = Regex.Match(dump, @"CREATE TABLE\s+`?" + t + @"`?\s*\(.*?\n\)\s*[^;]*;\n", CII | RegexOptions.Singleline);
+        var ct = Regex.Match(dump, @"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?`?" + t + @"`?\s*\(.*?\n\)\s*[^;]*;\n", CII | RegexOptions.Singleline);
         if (!ct.Success) throw new HataMesaji($"'{tablo}' için ekleme yeri bulunamadı.");
         int e = ct.Index + ct.Length;
         return dump.Substring(0, e) + $"\n#\n# Data for table \"{tablo}\"\n#\n\n" + blok + dump.Substring(e);
@@ -374,11 +429,11 @@ public static class Sql
         Dictionary<string, Dictionary<string, string>> sabitler = null, CancellationToken iptal = default)
     {
         log ??= _ => { };
-        if (fiyat <= 0) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
+        if (!(fiyat > 0) || !double.IsFinite(fiyat)) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
         elle ??= new();
         sabitler ??= new();
         KaynakCiktiDenetle(dumpYolu, ciktiYolu);
-        var (dump, crlf) = DumpOku(dumpYolu);
+        var (dump, crlf) = DumpOku(dumpYolu, out var kod);
         var kSut = SutunlariBul(dump, KategoriTablo);
         var uSut = SutunlariBul(dump, UrunTablo);
         var kEs = Eslestir(kSut, false, elle.GetValueOrDefault(KategoriTablo));
@@ -452,7 +507,7 @@ public static class Sql
         var kodlar = new List<string> { "NAKIT", "KREDIKARTI" };
         foreach (var k in ekOdemeler ?? Array.Empty<string>()) if (k != "NAKIT" && k != "KREDIKARTI") kodlar.Add(k);
         dump = OdemeTipleriniSec(dump, kodlar, log);
-        dump = EskiInsertleriDuzelt(dump);
+        dump = EskiInsertleriDuzelt(dump, kod);
         dump = BolumuDoldur(dump, KategoriTablo, kSatir);
         dump = BolumuDoldur(dump, UrunTablo, uSatir);
         var sayac = new List<(string, int)> { (KategoriTablo, katSira.Count), (UrunTablo, uid) };
@@ -472,7 +527,7 @@ public static class Sql
         }
         if (cid > 0) log($"Porsiyonlar: {kcid} porsiyon tipi, {cid} ürün porsiyonu yazıldı.");
         foreach (var (tablo, n) in sayac)
-            dump = Regex.Replace(dump, @"(CREATE TABLE\s+`?" + Regex.Escape(tablo) + @"`?\s*\([^;]*?\n\)[^;]*?AUTO_INCREMENT=)\d+",
+            dump = Regex.Replace(dump, @"(CREATE TABLE\s+(?:IF NOT EXISTS\s+)?`?" + Regex.Escape(tablo) + @"`?\s*\([^;]*?\n\)[^;]*?AUTO_INCREMENT=)\d+",
                 m => m.Groups[1].Value + (n + 1), CII | RegexOptions.Singleline);
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(ciktiYolu)));

@@ -220,7 +220,18 @@ public static class Kvkk
         catch { return false; }
     }
 
-    public sealed record FirmaDurum(string Klasor, string Ad, bool ImhaEdildi, DateTime SonIs, int KalanGun, int Sifreli, int Duz);
+    /// <summary>Klasörü bu uygulama mı oluşturmuş / işlemiş (anahtar, meta ya da imha işareti)?</summary>
+    public static bool UygulamaninMi(string klasor) =>
+        new[] { Arsiv.AnahtarDosyasi, Arsiv.MetaDosyasi, Arsiv.ImhaIsareti }.Any(x => File.Exists(Path.Combine(klasor, x)));
+
+    /// <summary>
+    /// Firmalar kökü uygulamanın kendi klasörü mü (…\UrunResimIndirici\Firmalar)? Değilse kullanıcı kendi klasörünü seçmiştir ve orada
+    /// başka işlerinin veritabanı yedekleri de olabilir: açılıştaki otomatik işlem, uygulamanın oluşturmadığı klasörlere dokunmaz.
+    /// </summary>
+    public static bool KokUygulamanin(string firmalar) => Path.GetFullPath(firmalar)
+        .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("UrunResimIndirici", StringComparer.OrdinalIgnoreCase);
+
+    public sealed record FirmaDurum(string Klasor, string Ad, bool ImhaEdildi, DateTime SonIs, int KalanGun, int Sifreli, int Duz, bool Uygulamanin = true);
 
     public static List<FirmaDurum> Durum(string firmalar, int gun, DateTime simdi)
     {
@@ -240,22 +251,23 @@ public static class Kvkk
                 else if (SqlUz.Contains(Uz(f)) || DbUz.Contains(Uz(f)) || YedekMi(f)) duz++;
             }
             var kalan = (int)Math.Ceiling((son.AddDays(gun) - simdi).TotalDays);
-            l.Add(new FirmaDurum(k, Path.GetFileName(k), imha, son, imha ? 0 : Math.Max(0, kalan), sifreli, imha ? 0 : duz));
+            l.Add(new FirmaDurum(k, Path.GetFileName(k), imha, son, imha ? 0 : Math.Max(0, kalan), sifreli, imha ? 0 : duz, UygulamaninMi(k)));
         }
         return l;
     }
 
     /// <summary>Saklama süresi dolmuş (son işten bu yana &gt; gün) ve henüz imha edilmemiş firma klasörleri.</summary>
-    public static List<string> SuresiDolanlar(string firmalar, int gun, DateTime simdi) =>
-        Durum(firmalar, gun, simdi).Where(d => !d.ImhaEdildi && d.SonIs.AddDays(GunSiniri(gun)) <= simdi).Select(d => d.Klasor).ToList();
+    public static List<string> SuresiDolanlar(string firmalar, int gun, DateTime simdi, bool yalnizUygulamanin = false) =>
+        Durum(firmalar, gun, simdi).Where(d => !d.ImhaEdildi && (d.Uygulamanin || !yalnizUygulamanin) && d.SonIs.AddDays(GunSiniri(gun)) <= simdi)
+            .Select(d => d.Klasor).ToList();
 
     /// <summary>Önceki sürümlerin firma klasörüne DÜZ yazdığı SQL / Pro veritabanı / yedekleri şifreler (asıl düz dosya silinir).</summary>
-    public static int EskiDuzleriSifrele(string firmalar, Action<string> log)
+    public static int EskiDuzleriSifrele(string firmalar, Action<string> log, bool yalnizUygulamanin = false)
     {
         int n = 0;
         foreach (var d in Durum(firmalar, EnFazlaGun, DateTime.Now))
         {
-            if (d.ImhaEdildi || d.Duz == 0) continue;
+            if (d.ImhaEdildi || d.Duz == 0 || (yalnizUygulamanin && !d.Uygulamanin)) continue;
             var son = Arsiv.SonIs(d.Klasor);   // saklama süresi eski işin tarihinden sayılmaya devam etsin
             foreach (var f in Directory.GetFiles(d.Klasor))
             {
@@ -323,7 +335,25 @@ public static class Kvkk
 
         int no = 0, menuNo = 0, listeNo = 0;
         var silinecek = new List<string>();   // anahtardan SONRA silinecek şifreli asıllar ve diğer dosyalar
-        string Yeni(string uz) => Path.Combine(firmaKlasor, $"menu-{++menuNo}{uz}");
+        // Yarıda kalmış önceki imhadan kalan menu-1.sql gibi dosyaların üzerine yazılmaz
+        string Yeni(string uz)
+        {
+            string y;
+            do y = Path.Combine(firmaKlasor, $"menu-{++menuNo}{uz}"); while (File.Exists(y));
+            return y;
+        }
+        // Bozuk dosyanın menüsü kurtarılamaz ama saklama süresi yine dolmuştur: dosya bütünüyle yok edilir, imha durmaz. Disk dolu /
+        // dosya kullanımda gibi geçici sorunlarda ise imha yarıda bırakılır ve sonraki açılışta yeniden denenir.
+        void Ayikla(string etiket, Action temizle)
+        {
+            try { temizle(); }
+            catch (Exception e) when (e is HataMesaji or CryptographicException or ArgumentException or InvalidOperationException or FormatException
+                                      || e is SqliteException { SqliteErrorCode: 1 or 11 or 19 or 24 or 26 })
+            {
+                dosyalar.Add($"{etiket}: menüsü okunamadı, bütünüyle yok edildi");
+                log($"  Bozuk dosya: menüsü kurtarılamadı, bütünüyle yok ediliyor ({e.GetType().Name}).");
+            }
+        }
 
         try
         {
@@ -345,23 +375,23 @@ public static class Kvkk
                         dosyalar.Add($"{etiket}: kripto-imha");
                         continue;
                     }
-                    if (SqlUz.Contains(icUz))
+                    if (SqlUz.Contains(icUz)) Ayikla(etiket, () =>
                     {
                         var (metin, sayac) = SqlTemizleBayt(Arsiv.CozBellek(f));
                         var y = Yeni(".sql");
                         File.WriteAllBytes(y, metin);
                         Say(sayac);
                         dosyalar.Add($"{etiket} → {Path.GetFileName(y)} (seçici silme), asıl: kripto-imha");
-                    }
-                    else
+                    });
+                    else Ayikla(etiket, () =>
                     {
-                        var gecici = Path.Combine(calisma, "w.db");
+                        var gecici = Path.Combine(calisma, $"w{no}.db");
                         Arsiv.CozDosyaya(f, gecici);
                         Say(SqliteTemizle(gecici));
                         var y = Yeni(".db");
                         File.Move(gecici, y);
                         dosyalar.Add($"{etiket} → {Path.GetFileName(y)} (secure_delete + VACUUM), asıl: kripto-imha");
-                    }
+                    });
                 }
                 else if (YanMi(ad) || YedekMi(ad))
                 {
@@ -372,31 +402,38 @@ public static class Kvkk
                 else if (SqlUz.Contains(uz))
                 {
                     etiket += uz;
-                    var (metin, sayac) = SqlTemizleBayt(File.ReadAllBytes(f));
-                    var y = Yeni(".sql");
-                    File.WriteAllBytes(y, metin);
-                    Say(sayac);
                     silinecek.Add(f);
-                    dosyalar.Add($"{etiket} → {Path.GetFileName(y)} (seçici silme), asıl: silindi");
+                    Ayikla(etiket, () =>
+                    {
+                        var (metin, sayac) = SqlTemizleBayt(File.ReadAllBytes(f));
+                        var y = Yeni(".sql");
+                        File.WriteAllBytes(y, metin);
+                        Say(sayac);
+                        dosyalar.Add($"{etiket} → {Path.GetFileName(y)} (seçici silme), asıl: silindi");
+                    });
                 }
                 else if (DbUz.Contains(uz))
                 {
                     etiket += uz;
-                    // Düz (eski sürüm) veritabanı: -wal içeriğiyle birlikte çalışma klasörüne kopyalanıp orada temizlenir
-                    var gecici = Path.Combine(calisma, "w.db");
-                    File.Copy(f, gecici, true);
-                    foreach (var e in YanEk.Take(2)) if (File.Exists(f + e)) File.Copy(f + e, gecici + e, true);
-                    Say(SqliteTemizle(gecici));
-                    var y = Yeni(".db");
-                    File.Move(gecici, y);
                     silinecek.Add(f);
-                    dosyalar.Add($"{etiket} → {Path.GetFileName(y)} (secure_delete + VACUUM), asıl: silindi");
+                    Ayikla(etiket, () =>
+                    {
+                        // Düz (eski sürüm) veritabanı: -wal içeriğiyle birlikte çalışma klasörüne kopyalanıp orada temizlenir
+                        var gecici = Path.Combine(calisma, $"w{no}.db");
+                        File.Copy(f, gecici, true);
+                        foreach (var e in YanEk.Take(2)) if (File.Exists(f + e)) File.Copy(f + e, gecici + e, true);
+                        Say(SqliteTemizle(gecici));
+                        var y = Yeni(".db");
+                        File.Move(gecici, y);
+                        dosyalar.Add($"{etiket} → {Path.GetFileName(y)} (secure_delete + VACUUM), asıl: silindi");
+                    });
                 }
                 else if (uz == ".txt")
                 {
                     // Ürün listesi (menü): kalır, adı tarafsızlaşır
-                    var y = Path.Combine(firmaKlasor, $"liste-{++listeNo}.txt");
-                    if (!string.Equals(f, y, StringComparison.Ordinal)) File.Move(f, y, true);
+                    string y;
+                    do y = Path.Combine(firmaKlasor, $"liste-{++listeNo}.txt"); while (File.Exists(y) && !string.Equals(f, y, StringComparison.Ordinal));
+                    if (!string.Equals(f, y, StringComparison.Ordinal)) File.Move(f, y);
                     dosyalar.Add($"{etiket}.txt → {Path.GetFileName(y)} (menü listesi, kaldı)");
                 }
                 else if (ResimUz.Contains(uz))
@@ -426,7 +463,7 @@ public static class Kvkk
                 var dad = Path.GetFileName(d);
                 if (dad.StartsWith('.')) { if (!string.Equals(d, calisma, StringComparison.Ordinal)) Temizlik.Imha(d, Temizlik.ImhaYontemi.Kalici, kok); continue; }
                 if (string.Equals(dad, "anonim", StringComparison.OrdinalIgnoreCase)) continue;
-                foreach (var f in Directory.EnumerateFiles(d, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).ToList())
+                foreach (var f in Klasor.TumDosyalar(d))       // gizli dosyalar dahil; başka yere bağlanan klasörlere girilmez
                 {
                     var ad = Path.GetFileName(f);
                     var uz = Uz(ad);
@@ -531,17 +568,23 @@ public static class Kvkk
         return l;
     }
 
+    // Tablo adı: `ad`, "ad", [ad] ya da ad; önünde veritabanı adı olabilir
+    const string Ad = @"(?:`[^`]+`|""[^""]+""|\[[^\]]+\]|[\w$]+)";
     static readonly Regex Ekleme = new(
-        @"^\s*(?:INSERT|REPLACE)\s+(?:(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)\s+)*(?:INTO\s+)?((?:`[^`]+`|[\w$]+)(?:\s*\.\s*(?:`[^`]+`|[\w$]+))?)\s*(\((?:[^()'`]|`[^`]*`)*\))?\s*VALUES?\s*",
+        @"^\s*(?:INSERT|REPLACE)\s+(?:(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)\s+)*(?:INTO\s+)?(" + Ad + @"(?:\s*\.\s*" + Ad + @")?)\s*(\((?:[^()'`]|`[^`]*`)*\))?\s*VALUES?\s*",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static readonly Regex Degistirme = new(
-        @"^\s*(?:UPDATE\s+(?:(?:LOW_PRIORITY|IGNORE)\s+)*|DELETE\s+(?:(?:LOW_PRIORITY|QUICK|IGNORE)\s+)*FROM\s+|LOAD\s+DATA\b.*?\bINTO\s+TABLE\s+)((?:`[^`]+`|[\w$]+)(?:\s*\.\s*(?:`[^`]+`|[\w$]+))?)",
+        @"^\s*(?:UPDATE\s+(?:(?:LOW_PRIORITY|IGNORE)\s+)*|DELETE\s+(?:(?:LOW_PRIORITY|QUICK|IGNORE)\s+)*FROM\s+|LOAD\s+DATA\b.*?\bINTO\s+TABLE\s+)(" + Ad + @"(?:\s*\.\s*" + Ad + ")?)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+    // Veri taşıyan ama yukarıdaki kalıplara uymayan deyim (INSERT … SET, INSERT … SELECT, /*!50000 INSERT … */): hangi tablo olduğu
+    // güvenle bilinemez, kişisel veri olabilir → hiçbir zaman saklanmaz
+    static readonly Regex CozulemeyenVeri = new(@"^\s*(?:(?:INSERT|REPLACE)\b|/\*!\d*\s*(?:INSERT|REPLACE|UPDATE|DELETE|LOAD)\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     static string TabloAdi(string ham)
     {
         var p = ham.Split('.');
-        return p[^1].Trim().Trim('`');
+        return p[^1].Trim().Trim('`', '"', '[', ']');
     }
 
     /// <summary>VALUES sonrasındaki demetlerin [ '(' , ')' ] konumları (iç içe parantez ve tırnak gözetilir).</summary>
@@ -606,7 +649,7 @@ public static class Kvkk
         }
         if (!string.IsNullOrEmpty(acikListe))
         {
-            var adlar = acikListe.Trim().TrimStart('(').TrimEnd(')').Split(',').Select(x => x.Trim().Trim('`').Trim()).ToList();
+            var adlar = acikListe.Trim().TrimStart('(').TrimEnd(')').Split(',').Select(x => x.Trim().Trim('`', '"', '[', ']').Trim()).ToList();
             return adlar.Select(a => (a, yapi?.FirstOrDefault(y => string.Equals(y.Item1, a, StringComparison.OrdinalIgnoreCase)).Item2 ?? false)).ToList();
         }
         return yapi;
@@ -617,7 +660,7 @@ public static class Kvkk
     /// Diğer deyimler (CREATE, DROP, SET …) ve yorumlar olduğu gibi kalır. UPDATE / DELETE / LOAD DATA deyimleri
     /// <paramref name="digerSakla"/> false dönen tablolar için atılır.
     /// </summary>
-    static string DeyimleriIsle(string dump, Func<string, string, Match, string> isle, Func<string, bool> digerSakla)
+    static string DeyimleriIsle(string dump, Func<string, string, Match, string> isle, Func<string, bool> digerSakla, Action atildi = null)
     {
         var sb = new StringBuilder(dump.Length);
         int son = 0;
@@ -627,6 +670,7 @@ public static class Kvkk
             string yeni = d;
             var m = Ekleme.Match(d);
             if (m.Success) yeni = isle(TabloAdi(m.Groups[1].Value), d, m);
+            else if (CozulemeyenVeri.IsMatch(d)) { yeni = null; atildi?.Invoke(); }
             else if (Degistirme.Match(d) is { Success: true } dm && !digerSakla(TabloAdi(dm.Groups[1].Value))) yeni = null;
             sb.Append(dump, son, bas - son);
             if (yeni != null) sb.Append(yeni);
@@ -704,11 +748,16 @@ public static class Kvkk
             }
             var hedef = sut.Select((s, i) => (s, i))
                 .Where(x => kisisel.Contains(x.s.ad, StringComparer.OrdinalIgnoreCase) || KisiSutunu.IsMatch(x.s.ad)).ToList();
-            if (hedef.Count == 0 || demetler.Count == 0) return d;
-            var sb = new StringBuilder();
-            int onceki = 0, bos = 0;
+            if (hedef.Count == 0) return d;
+            if (demetler.Count == 0) { Ekle(tablo + " (okunamayan satırlar)", 1); return null; }
+            // Satırlar tek tek yeniden yazılır; sütun sayısı tutmayan satır (hangi sütunu kişisel bilinemez) hiç alınmaz
+            var sb = new StringBuilder(d.Length).Append(d, 0, demetler[0].bas);
+            int onceki = -1, bos = 0;
+            bool ilk = true;
             foreach (var (b, e) in demetler)
             {
+                var ayrac = onceki < 0 ? "" : d[onceki..b];          // "," ya da ",\n\t"
+                onceki = e + 1;
                 var alan = Alanlar(d.Substring(b + 1, e - b - 1));
                 if (alan.Count != sut.Count) { Ekle(tablo + " (sütun sayısı tutmayan satır)", 1); continue; }
                 foreach (var (s, i) in hedef)
@@ -717,14 +766,13 @@ public static class Kvkk
                         alan[i] = s.notNull ? "''" : "NULL";
                         bos++;
                     }
-                sb.Append(d, onceki, b - onceki).Append('(').Append(string.Join(",", alan)).Append(')');
-                onceki = e + 1;
+                if (!ilk) sb.Append(ayrac);
+                ilk = false;
+                sb.Append('(').Append(string.Join(",", alan)).Append(')');
             }
-            sb.Append(d, onceki, d.Length - onceki);
             if (bos > 0) Ekle(tablo + " (kişisel sütun boşaltıldı)", bos);
-            // Sütun sayısı tutmayan satırlar atıldıysa kalan virgülleri düzelt
-            return Regex.Replace(sb.ToString(), @"VALUES\s*,+", "VALUES ", RegexOptions.IgnoreCase).Replace("),,", "),");
-        }, SqlSaklanirMi);
+            return ilk ? null : sb.Append(d, onceki, d.Length - onceki).ToString();
+        }, SqlSaklanirMi, () => Ekle("(çözülemeyen veri deyimi)", 1));
         return (sonuc, sayac.Select(x => (x.Key, x.Value)).ToList());
     }
 
@@ -758,6 +806,17 @@ public static class Kvkk
     }
 
     static string Q(string ad) => "\"" + ad.Replace("\"", "\"\"") + "\"";
+
+    /// <summary>
+    /// Tetikleyicileri iş süresince kaldırır; dönen işlev aynılarını geri yazar. Silinen ya da maskelenen satırın eski hâlini
+    /// başka bir tabloya kopyalayan (silinme kaydı) ya da silmeyi reddeden bir tetikleyici imhayı boşa çıkarmasın.
+    /// </summary>
+    static Action TetikleyicileriKaldir(SqliteConnection c, SqliteTransaction t)
+    {
+        var l = Satirlar(c, "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND sql IS NOT NULL", t).Select(r => ((string)r[0], (string)r[1])).ToList();
+        foreach (var (ad, _) in l) Calistir(c, $"DROP TRIGGER {Q(ad)}", t);
+        return () => { foreach (var (_, sql) in l) Calistir(c, sql, t); };
+    }
 
     /// <summary>Kullanıcı tablolarının adları; sanal tabloların gölge tabloları (fts vb.) ayrıca döner.</summary>
     static (List<string> tablolar, HashSet<string> golge) TabloListesi(SqliteConnection c)
@@ -802,6 +861,7 @@ public static class Kvkk
                 var (tablolar, golge) = TabloListesi(c);
                 using (var t = c.BeginTransaction())
                 {
+                    var tetikleyiciler = TetikleyicileriKaldir(c, t);
                     foreach (var tablo in tablolar.OrderBy(x => x, StringComparer.Ordinal))
                     {
                         if (golge.Contains(tablo) || tablo.Equals("sqlite_sequence", StringComparison.OrdinalIgnoreCase)) continue;
@@ -829,7 +889,9 @@ public static class Kvkk
                         }
                         int silinen = Calistir(c, $"DELETE FROM {Q(tablo)}", t);
                         sayac.Add((tablo, silinen));
+                        if (Satirlar(c, $"SELECT 1 FROM {Q(tablo)} LIMIT 1", t).Count > 0) throw new HataMesaji($"{tablo} tablosu boşaltılamadı.");
                     }
+                    tetikleyiciler();
                     if (tablolar.Contains("sqlite_sequence"))
                     {
                         var izin = string.Join(",", SqliteSaklanan.Select(x => "'" + x.Replace("'", "''") + "'"));
@@ -863,7 +925,54 @@ public static class Kvkk
     static readonly Regex DigerSutun = new(@"adres|address|mail|^not$|notu|notlar|note|aciklama|vergi|vkn|tckn|tc_?no|tcno|kimlik|iban|hesap_?no|sifre|parola|password|passwd|^pin$|pin_|token|secret|api_?key|lisans|license|serial|plaka|dogum|birth|^ip$|ip_?adres|konum|location|^lat|^lng|^lon|enlem|boylam|^il$|ilce|semt|mahalle|sokak|cadde|apartman|daire|posta|kart_?no|card",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>Anonim kopyada sütuna konacak maske türü: null (dokunma), "isim", "tel", "firma", "tire".</summary>
+    // Durum, tür, tarih, ödeme şekli gibi kişi taşımayan sütunlar (kısa değerleri olduğu gibi kalır)
+    static readonly Regex KodSutunu = new(@"durum|status|state|tip$|tipi$|tur$|turu$|type|odeme|payment|platform|kanal|channel|source|kaynak|birim|unit|currency|tema|theme|dil$|lang|renk|color|mode$|role|rol$|yetki|_at$|tarih|date|zaman|time|guid|uuid|hash|version|surum",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Sipariş kalemi / yazıcı tablolarında ürün bilgisi taşıyan sütunlar
+    static readonly Regex KalemSutunu = new(@"urun|product|item|^ad$|^adi$|name|kategori|categor|varyant|variant|porsiyon|opsiyon|detay|miktar",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Adından ne taşıdığı anlaşılmayan alanda kişisel veri olamayacak kadar kısıtlı değer: kısa sayı, tarih-saat, açık/kapalı, renk, kod
+    static readonly Regex ZararsizDeger = new(
+        @"^(?:[+-]?\d{1,6}(?:[.,]\d{1,4})?|\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?|\d\d:\d\d(?::\d\d)?|true|false|#[0-9a-fA-F]{3,8}|[A-Za-z]{1,2}|[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+)\z",
+        RegexOptions.CultureInvariant);
+    static readonly Regex UzunSayi = new(@"^\d{7,}$", RegexOptions.CultureInvariant);
+    static readonly Regex KonumSutunu = new(@"^lat|^lng|^lon|enlem|boylam|latitude|longitude", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Adından tanınmayan metin alanının maskesi. Anonim kopya "bilinen kişisel sütunları gizle" değil "zararsız olduğu bilinmeyeni gizle"
+    /// mantığıyla yazılır: sipariş platformlarının ham JSON'u, fiş alt yazısı gibi beklenmedik yerlerdeki ad / adres / telefon da gitmez.
+    /// </summary>
+    internal static string DegerMaskele(string alan, string v)
+    {
+        if (string.IsNullOrEmpty(v) || ZararsizDeger.IsMatch(v) || (v.Length <= 30 && KodSutunu.IsMatch(alan))) return v;
+        var s = v.TrimStart();
+        if (s.StartsWith('{') || s.StartsWith('['))
+            try { return JsonMaskele(alan, JsonNode.Parse(v)).ToJsonString(Program.Js); }
+            catch (Exception e) when (e is System.Text.Json.JsonException or ArgumentException or InvalidOperationException) { }   // bozuk JSON, yinelenen alan
+        return MaskeDiger;
+    }
+
+    static JsonNode JsonMaskele(string alan, JsonNode n)
+    {
+        switch (n)
+        {
+            case JsonObject o:
+                var yeni = new JsonObject();
+                foreach (var (k, x) in o) yeni[k] = JsonMaskele(k, x);
+                return yeni;
+            case JsonArray a: return new JsonArray(a.Select(x => JsonMaskele(alan, x)).ToArray());
+            case JsonValue v when v.GetValueKind() == System.Text.Json.JsonValueKind.String: return AyarMaskele(alan, v.GetValue<string>());
+            case JsonValue v when v.GetValueKind() == System.Text.Json.JsonValueKind.Number && UzunSayi.IsMatch(v.ToJsonString()) && !KodSutunu.IsMatch(alan): return 0;
+            default: return n?.DeepClone();
+        }
+    }
+
+    /// <summary>settings(key, value) satırı ya da JSON alanı: anahtarın adından, tanınmıyorsa değerinden maskelenir.</summary>
+    static string AyarMaskele(string anahtar, string v) =>
+        string.IsNullOrEmpty(v) ? v : TelSutunu.IsMatch(anahtar) ? MaskeTel : AyarFirma.IsMatch(anahtar) ? OrnekFirma
+        : AyarKisisel.IsMatch(anahtar) ? MaskeDiger : DegerMaskele(anahtar, v);
+
+    /// <summary>Anonim kopyada sütuna konacak maske türü: null (dokunma), "isim", "tel", "firma", "tire", "deger" (değerine bakılır).</summary>
     public static string MaskeTuru(string tablo, string sutun, bool sqlite)
     {
         bool menu = sqlite ? SqliteSaklanan.Contains(tablo) : SqlSaklanan.ContainsKey(tablo);
@@ -876,7 +985,7 @@ public static class Kvkk
             if (!KalemTablosu.IsMatch(tablo) || KisiSutunu.IsMatch(sutun)) return "isim";
         }
         if (DigerSutun.IsMatch(sutun)) return "tire";
-        return null;
+        return KalemTablosu.IsMatch(tablo) && KalemSutunu.IsMatch(sutun) ? null : "deger";
     }
 
     static bool MetinDegeriMi(string v) =>
@@ -895,7 +1004,7 @@ public static class Kvkk
         return DeyimleriIsle(dump, (tablo, d, m) =>
         {
             var sut = Sutunlar(dumpLf, tablo, m.Groups[2].Value, onbellek);
-            if (sut == null) return SqlSaklanirMi(tablo) ? d : null;    // yapısı bilinmeyen kişisel tablo: veri alınmaz
+            if (sut == null) return null;    // yapısı bilinmeyen tablo: hangi sütun kişisel bilinemez, veri alınmaz
             var maske = sut.Select(s => MaskeTuru(tablo, s.ad, false)).ToList();
             if (maske.All(x => x == null)) return d;
             var sb = new StringBuilder();
@@ -907,7 +1016,20 @@ public static class Kvkk
                 int no = sira[tablo] = sira.GetValueOrDefault(tablo) + 1;
                 for (int i = 0; i < alan.Count; i++)
                 {
-                    if (maske[i] == null || alan[i].Equals("NULL", StringComparison.OrdinalIgnoreCase) || !MetinDegeriMi(alan[i])) continue;
+                    if (maske[i] == null || alan[i].Equals("NULL", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!MetinDegeriMi(alan[i]))
+                    {
+                        // Telefon / kimlik no sayı sütununda da tutulabilir
+                        if (KonumSutunu.IsMatch(sut[i].ad) || (maske[i] != "deger" && UzunSayi.IsMatch(alan[i]))) alan[i] = "0";
+                        continue;
+                    }
+                    if (maske[i] == "deger")
+                    {
+                        var v = DbResim.MetinDeger(alan[i]);
+                        var yeni = DegerMaskele(sut[i].ad, v);
+                        if (yeni != v) alan[i] = SqlMetin(yeni);
+                        continue;
+                    }
                     alan[i] = maske[i] switch
                     {
                         "isim" => SqlMetin($"Müşteri {no}"),
@@ -921,7 +1043,7 @@ public static class Kvkk
             }
             sb.Append(d, onceki, d.Length - onceki);
             return sb.ToString();
-        }, _ => true);
+        }, SqlSaklanirMi);
     }
 
     public static byte[] AnonimSqlBayt(byte[] ham)
@@ -932,8 +1054,28 @@ public static class Kvkk
     }
 
     static readonly Regex AyarFirma = new(@"firma|isletme|unvan|sirket|company|magaza|baslik|title", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    static readonly Regex AyarKisisel = new(@"adres|address|mail|vergi|vkn|tckn|yetkili|sahip|sifre|parola|password|token|secret|lisans|license|api|key|pin|kullanici|user|iban|hesap|serial|seri_?no|ip|konum|lat|lng|il$|ilce",
+    static readonly Regex AyarKisisel = new(@"adres|address|mail|vergi|vkn|tckn|yetkili|sahip|sifre|parola|password|passwd|token|secret|lisans|license|api_?key|kullanici|user|iban|hesap|serial|seri_?no|konum|ilce|" +
+        @"musteri|personel|garson|kurye|eleman|kasiyer|pin_?(?:code|kod)|(?:^|_)(?:api|key|pin|ip|lat|lng|lon|il|not|notu|notlar)(?:_|$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    static void DegerYaz(SqliteConnection c, SqliteTransaction t, string sql, string v, object k)
+    {
+        using var u = c.CreateCommand();
+        u.Transaction = t;
+        u.CommandText = sql;
+        if (sql.Contains("$v")) u.Parameters.AddWithValue("$v", v);
+        if (sql.Contains("$k")) u.Parameters.AddWithValue("$k", k);
+        u.ExecuteNonQuery();
+    }
+
+    /// <summary>Maskeyi yazar. UNIQUE sütunda (ör. telefon) herkese aynı değer yazılamaz: satır numarası eklenir; o da olmazsa satırlar silinir.</summary>
+    static void MaskeYaz(SqliteConnection c, SqliteTransaction t, string tablo, string ad, string deger, string kosul, string v = null, object k = null)
+    {
+        foreach (var d in new[] { deger, $"{deger} || ' ' || rowid", $"'{MaskeDiger}'" })
+            try { DegerYaz(c, t, $"UPDATE {Q(tablo)} SET {Q(ad)} = {d} {kosul}", v, k); return; }
+            catch (SqliteException) { }
+        DegerYaz(c, t, $"DELETE FROM {Q(tablo)} {kosul}", v, k);
+    }
 
     /// <summary>Pro veritabanının (çalışma kopyası, yerinde) anonimleştirilmesi.</summary>
     public static void AnonimSqlite(string dbYolu)
@@ -949,6 +1091,7 @@ public static class Kvkk
                 var (tablolar, golge) = TabloListesi(c);
                 using (var t = c.BeginTransaction())
                 {
+                    var tetikleyiciler = TetikleyicileriKaldir(c, t);
                     foreach (var tablo in tablolar)
                     {
                         if (golge.Contains(tablo) || tablo.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase))
@@ -960,17 +1103,11 @@ public static class Kvkk
                         if (sut.Any(x => x.ad == "key") && sut.Any(x => x.ad == "value") && DukkanTablosu.IsMatch(tablo))
                         {
                             // settings(key, value): dükkân adı / telefon / kişisel ayarlar
-                            foreach (var r in Satirlar(c, $"SELECT key FROM {Q(tablo)}", t))
+                            foreach (var r in Satirlar(c, $"SELECT key, value FROM {Q(tablo)} WHERE typeof(value)='text' AND value<>''", t))
                             {
-                                var k = Convert.ToString(r[0], Py.CI) ?? "";
-                                string yeni = TelSutunu.IsMatch(k) ? MaskeTel : AyarFirma.IsMatch(k) ? OrnekFirma : AyarKisisel.IsMatch(k) ? MaskeDiger : null;
-                                if (yeni == null) continue;
-                                using var u = c.CreateCommand();
-                                u.Transaction = t;
-                                u.CommandText = $"UPDATE {Q(tablo)} SET value=$v WHERE key=$k AND typeof(value)='text' AND value<>''";
-                                u.Parameters.AddWithValue("$v", yeni);
-                                u.Parameters.AddWithValue("$k", k);
-                                u.ExecuteNonQuery();
+                                var (k, v) = (Convert.ToString(r[0], Py.CI) ?? "", (string)r[1]);
+                                var yeni = AyarMaskele(k, v);
+                                if (yeni != v) DegerYaz(c, t, $"UPDATE {Q(tablo)} SET value=$v WHERE key IS $k", yeni, r[0]);
                             }
                             continue;
                         }
@@ -979,18 +1116,27 @@ public static class Kvkk
                             KullaniciYoluMaskele(c, tablo, ad, t);
                             var tur = MaskeTuru(tablo, ad, true);
                             if (tur == null) continue;
-                            var deger = tur switch
+                            var kosul = $"WHERE typeof({Q(ad)})='text' AND {Q(ad)}<>''";
+                            if (tur == "deger")
+                            {
+                                foreach (var r in Satirlar(c, $"SELECT DISTINCT {Q(ad)} FROM {Q(tablo)} {kosul}", t))
+                                    if (DegerMaskele(ad, (string)r[0]) is var yeni && yeni != (string)r[0])
+                                        MaskeYaz(c, t, tablo, ad, "$v", $"WHERE {Q(ad)} IS $k", yeni, r[0]);
+                                continue;
+                            }
+                            // Telefon / kimlik no (ve adres konumu) sayı olarak da tutulabilir
+                            Calistir(c, $"UPDATE OR IGNORE {Q(tablo)} SET {Q(ad)} = 0 WHERE typeof({Q(ad)}) IN ('integer','real')" +
+                                        (KonumSutunu.IsMatch(ad) ? "" : $" AND {Q(ad)} >= 1000000"), t);
+                            MaskeYaz(c, t, tablo, ad, tur switch
                             {
                                 "isim" => "'Müşteri ' || rowid",
                                 "tel" => $"'{MaskeTel}'",
                                 "firma" => $"'{OrnekFirma}'",
                                 _ => $"'{MaskeDiger}'",
-                            };
-                            var kosul = $"WHERE typeof({Q(ad)})='text' AND {Q(ad)}<>''";
-                            try { Calistir(c, $"UPDATE {Q(tablo)} SET {Q(ad)} = {deger} {kosul}", t); }
-                            catch (SqliteException) when (tur == "isim") { Calistir(c, $"UPDATE {Q(tablo)} SET {Q(ad)} = 'Müşteri' {kosul}", t); }
+                            }, kosul);
                         }
                     }
+                    tetikleyiciler();
                     t.Commit();
                 }
                 Calistir(c, "VACUUM");

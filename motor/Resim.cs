@@ -17,13 +17,25 @@ public static class Resim
 
     public static bool ResimMi(string yol) => Uzantilar.Contains(Path.GetExtension(yol ?? "").ToLowerInvariant());
 
+    /// <summary>Bellekte açılacak en büyük resim: 100 milyon piksel (≈ 400 MB). Birkaç KB'lık bir dosya "50000×50000" diyebilir;
+    /// büyük JPEG küçültülerek açılır, küçültülemeyen reddedilir.</summary>
+    internal const long AzamiPiksel = 100_000_000;
+
     public static SKBitmap Coz(byte[] veri)
     {
         try
         {
             using var kod = SKCodec.Create(new MemoryStream(veri));
             if (kod == null) return null;
-            var bilgi = new SKImageInfo(kod.Info.Width, kod.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+            int en = kod.Info.Width, boy = kod.Info.Height;
+            foreach (var olcek in new[] { 0.5f, 0.25f, 0.125f })
+            {
+                if ((long)en * boy <= AzamiPiksel) break;
+                var k = kod.GetScaledDimensions(olcek);
+                (en, boy) = (k.Width, k.Height);
+            }
+            if ((long)en * boy > AzamiPiksel) return null;
+            var bilgi = new SKImageInfo(en, boy, SKColorType.Rgba8888, SKAlphaType.Premul);
             var bmp = new SKBitmap(bilgi);
             var sonuc = kod.GetPixels(bilgi, bmp.GetPixels());
             if (sonuc != SKCodecResult.Success && sonuc != SKCodecResult.IncompleteInput) { bmp.Dispose(); return null; }
@@ -109,15 +121,21 @@ public static class Resim
         return d.ToArray();
     }
 
+    /// <summary>600×600 JPEG baytları; resim açılamıyorsa ya da (<paramref name="kucukDeOlur"/> değilse) 200 px'ten küçükse null.</summary>
+    public static byte[] KareJpeg(byte[] veri, bool kucukDeOlur = false)
+    {
+        using var img = Coz(veri);
+        if (img == null || (!kucukDeOlur && (img.Width < 200 || img.Height < 200))) return null;
+        using var kare = Kare(img);
+        return Jpeg(kare, 90);
+    }
+
     /// <summary>kare_jpeg_kaydet: 200 px altını reddeder.</summary>
     public static bool KareJpegKaydet(byte[] veri, string hedef, bool kucukDeOlur = false)
     {
-        using var img = Coz(veri);
-        if (img == null) return false;
-        if (!kucukDeOlur && (img.Width < 200 || img.Height < 200)) return false;
-        using var kare = Kare(img);
+        if (KareJpeg(veri, kucukDeOlur) is not { } jpeg) return false;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(hedef)));
-        File.WriteAllBytes(hedef, Jpeg(kare, 90));
+        File.WriteAllBytes(hedef, jpeg);
         return true;
     }
 
@@ -275,7 +293,7 @@ public static class Resim
 
     /// <summary>PDF'lerin sayfalarını JPEG'e çevirir (PDF okuyamayan Groq / Mistral / Ollama için); resimler aynen kalır.
     /// <paramref name="maksSayfa"/> TÜM PDF'lerin toplam sayfa sınırıdır.</summary>
-    public static List<string> PdfleriAc(IEnumerable<string> dosyalar, int maksSayfa = 6)
+    public static List<string> PdfleriAc(IEnumerable<string> dosyalar, int maksSayfa = 6, Action<string> log = null)
     {
         var liste = dosyalar.ToList();
         var sonuc = new List<string>();
@@ -297,7 +315,11 @@ public static class Resim
                 {
                     using (sayfa)
                     {
-                        if (toplam >= maksSayfa) break;
+                        if (toplam >= maksSayfa)
+                        {
+                            log?.Invoke($"   Uyarı: PDF çok uzun, yalnızca ilk {maksSayfa} sayfa okunacak; kalanını ayrı PDF olarak okut.");
+                            break;
+                        }
                         var yol = Path.Combine(klasor, $"sayfa{++n}.jpg");
                         File.WriteAllBytes(yol, Jpeg(sayfa, 88));
                         sonuc.Add(yol);

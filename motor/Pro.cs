@@ -343,104 +343,117 @@ public static class Pro
     {
         log ??= _ => { };
         ekOdemeler ??= Array.Empty<string>();
-        if (fiyat <= 0) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
+        if (!(fiyat > 0) || !double.IsFinite(fiyat)) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
         kullanici = Py.Strip(kullanici ?? "");
         if (kullanici.Length == 0) throw new HataMesaji("Kurulacak bilgisayarın Windows kullanıcı adı boş olamaz (resim yolları için).");
         var hedefDb = Path.Combine(ciktiKlasor, "siparismatik.db");
         if (string.Equals(Path.GetFullPath(sablonDb), Path.GetFullPath(hedefDb), StringComparison.OrdinalIgnoreCase))
             throw new HataMesaji("Şablon Pro veritabanı ile çıktı aynı dosya olamaz; başka bir çıktı klasörü seç.");
+        // Çıktı klasöründeki veritabanı ve product-images silinip yeniden yazılır: Pro'nun canlı klasörü asla çıktı olamaz
+        if (Temizlik.ArsivdeKorunan(hedefDb))
+            throw new HataMesaji("Çıktı, SiparişMatik Pro'nun canlı veri klasörüne yazılamaz (Ayarlar → Teslim klasörü'nden başka bir klasör seç).");
         var rKlasor = Path.Combine(ciktiKlasor, "product-images");
         if (Directory.Exists(rKlasor)) Directory.Delete(rKlasor, true);
         Directory.CreateDirectory(rKlasor);
         var veriKlasoru = VeriKlasoru.Replace("{kullanici}", kullanici);
         int nKat, nUrun = 0, fiyatli = 0, nVar = 0, nBag = 0, nDetay;
         var eksik = new List<string>();
-        using (var c = DbKopyala(sablonDb, hedefDb))
+        try
         {
-            var t = Tablolar(c);
-            foreach (var gerekli in new[] { "categories", "products", "detaylar", "urun_detaylar", "settings" })
-                if (!t.Contains(gerekli)) throw new HataMesaji($"Seçilen dosya SiparişMatik Pro veritabanı değil ({gerekli} tablosu yok).");
-            int fkOnce = FkIhlal(c);
-            c.Basla();
-            if (demoTemizle) DemoTemizle(c, log);
-            MenuyuBosalt(c, log);
-            var simdi = Simdi();
-            var winKlasor = veriKlasoru + "\\product-images\\";
-            long damga = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-            string ResimKopyala(string kaynak, string ad)
+            using (var c = DbKopyala(sablonDb, hedefDb))
             {
-                if (string.IsNullOrEmpty(kaynak)) return "";
-                var dosya = $"prod_{damga}_{ad}.jpg";
-                // küçük resim (200 px altı) de kullanılır: büyütülüp 600×600 yapılır
-                if (!Resim.KareJpegKaydet(File.ReadAllBytes(kaynak), Path.Combine(rKlasor, dosya), kucukDeOlur: true)) return "";
-                return winKlasor + dosya;
-            }
+                var t = Tablolar(c);
+                foreach (var gerekli in new[] { "categories", "products", "detaylar", "urun_detaylar", "settings" })
+                    if (!t.Contains(gerekli)) throw new HataMesaji($"Seçilen dosya SiparişMatik Pro veritabanı değil ({gerekli} tablosu yok).");
+                int fkOnce = FkIhlal(c);
+                c.Basla();
+                if (demoTemizle) DemoTemizle(c, log);
+                MenuyuBosalt(c, log);
+                var simdi = Simdi();
+                var winKlasor = veriKlasoru + "\\product-images\\";
+                long damga = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-            var (katSira, katUrunler) = Sql.KategorileriTopla(kategoriler, resimKok, kategoriSeviye, gercekKlasorler);
-            nKat = katSira.Count;
-            var detayIdler = Regex.Split(opsiyonlar ?? "", "[,;\n]").Where(o => Py.Strip(o).Length > 0)
-                .Select(o => DetayId(c, o, simdi)).ToList();
-            nDetay = detayIdler.Count;
-            for (int ks = 1; ks <= katSira.Count; ks++)
-            {
-                iptal.ThrowIfCancellationRequested();
-                var katAd = katSira[ks - 1];
-                string ilk = null;
-                foreach (var u in katUrunler[katAd]) { ilk = Sql.ResimBul(u.Klasor, u.ResimAdi); if (ilk != null) break; }
-                var cid = c.Ekle("INSERT INTO categories (name, image, kdv, sort_order, remote_id, kiosk_visible, kiosk_sort, updated_at) " +
-                                 "VALUES (?,?,?,?,0,1,?,?)",
-                    Metin.TrBuyuk(katAd), ResimKopyala(ilk, $"k{ks}"), (long)Math.Round(kdv, MidpointRounding.ToEven), (long)ks, (long)ks, simdi);
-                bool icecek = Py.Upper(Metin.Norm(katAd)).Replace(" ", "").Contains("ICECEK");
-                int us = 0;
-                foreach (var u in katUrunler[katAd])
+                string ResimKopyala(string kaynak, string ad)
                 {
-                    us++; nUrun++;
-                    double uFiyat;
-                    if (u.Fiyat.HasValue && u.Fiyat.Value > 0) { fiyatli++; uFiyat = u.Fiyat.Value; } else uFiyat = fiyat;
-                    var r = Sql.ResimBul(u.Klasor, u.ResimAdi);
-                    if (r == null) eksik.Add(u.Ad);
-                    var varyant = new List<(string, double)>();
-                    foreach (var p in u.Porsiyonlar)
-                    {
-                        var pf = p.Fiyat.HasValue && p.Fiyat.Value > 0 ? p.Fiyat.Value : uFiyat;
-                        var ad = Metin.TrBuyuk(p.Ad);
-                        varyant.Add((ad.Length > 40 ? ad.Substring(0, 40) : ad, Math.Round(pf - uFiyat, 2, MidpointRounding.ToEven)));
-                    }
-                    nVar += varyant.Count;
-                    var pid = c.Ekle("INSERT INTO products (category_id, name, price, kdv, active, wp_show, image, sort_order, " +
-                                     "variants, remote_id, kiosk_visible, salon_show, paket_show, updated_at) " +
-                                     "VALUES (?,?,?,?,1,1,?,?,?,0,1,1,1,?)",
-                        cid, Metin.TrBuyuk(u.Ad), uFiyat, (long)Math.Round(kdv, MidpointRounding.ToEven), ResimKopyala(r, $"u{nUrun}"), (long)us,
-                        varyant.Count > 0 ? VaryantJson(varyant) : "", simdi);
-                    if (detayIdler.Count > 0 && (icecegeOpsiyon || !icecek))
-                        foreach (var d in detayIdler)
-                        {
-                            c.Calistir("INSERT OR IGNORE INTO urun_detaylar (product_id, detay_id) VALUES (?,?)", pid, d);
-                            nBag++;
-                        }
+                    if (string.IsNullOrEmpty(kaynak)) return "";
+                    var dosya = $"prod_{damga}_{ad}.jpg";
+                    // küçük resim (200 px altı) de kullanılır: büyütülüp 600×600 yapılır
+                    if (!Resim.KareJpegKaydet(File.ReadAllBytes(kaynak), Path.Combine(rKlasor, dosya), kucukDeOlur: true)) return "";
+                    return winKlasor + dosya;
                 }
+
+                var (katSira, katUrunler) = Sql.KategorileriTopla(kategoriler, resimKok, kategoriSeviye, gercekKlasorler);
+                nKat = katSira.Count;
+                var detayIdler = Regex.Split(opsiyonlar ?? "", "[,;\n]").Where(o => Py.Strip(o).Length > 0)
+                    .Select(o => DetayId(c, o, simdi)).ToList();
+                nDetay = detayIdler.Count;
+                for (int ks = 1; ks <= katSira.Count; ks++)
+                {
+                    iptal.ThrowIfCancellationRequested();
+                    var katAd = katSira[ks - 1];
+                    string ilk = null;
+                    foreach (var u in katUrunler[katAd]) { ilk = Sql.ResimBul(u.Klasor, u.ResimAdi); if (ilk != null) break; }
+                    var cid = c.Ekle("INSERT INTO categories (name, image, kdv, sort_order, remote_id, kiosk_visible, kiosk_sort, updated_at) " +
+                                     "VALUES (?,?,?,?,0,1,?,?)",
+                        Metin.TrBuyuk(katAd), ResimKopyala(ilk, $"k{ks}"), (long)Math.Round(kdv, MidpointRounding.ToEven), (long)ks, (long)ks, simdi);
+                    bool icecek = Py.Upper(Metin.Norm(katAd)).Replace(" ", "").Contains("ICECEK");
+                    int us = 0;
+                    foreach (var u in katUrunler[katAd])
+                    {
+                        us++; nUrun++;
+                        double uFiyat;
+                        if (u.Fiyat.HasValue && u.Fiyat.Value > 0) { fiyatli++; uFiyat = u.Fiyat.Value; } else uFiyat = fiyat;
+                        var r = Sql.ResimBul(u.Klasor, u.ResimAdi);
+                        if (r == null) eksik.Add(u.Ad);
+                        var varyant = new List<(string, double)>();
+                        foreach (var p in u.Porsiyonlar)
+                        {
+                            var pf = p.Fiyat.HasValue && p.Fiyat.Value > 0 ? p.Fiyat.Value : uFiyat;
+                            var ad = Metin.TrBuyuk(p.Ad);
+                            varyant.Add((ad.Length > 40 ? ad.Substring(0, 40) : ad, Math.Round(pf - uFiyat, 2, MidpointRounding.ToEven)));
+                        }
+                        nVar += varyant.Count;
+                        var pid = c.Ekle("INSERT INTO products (category_id, name, price, kdv, active, wp_show, image, sort_order, " +
+                                         "variants, remote_id, kiosk_visible, salon_show, paket_show, updated_at) " +
+                                         "VALUES (?,?,?,?,1,1,?,?,?,0,1,1,1,?)",
+                            cid, Metin.TrBuyuk(u.Ad), uFiyat, (long)Math.Round(kdv, MidpointRounding.ToEven), ResimKopyala(r, $"u{nUrun}"), (long)us,
+                            varyant.Count > 0 ? VaryantJson(varyant) : "", simdi);
+                        if (detayIdler.Count > 0 && (icecegeOpsiyon || !icecek))
+                            foreach (var d in detayIdler)
+                            {
+                                c.Calistir("INSERT OR IGNORE INTO urun_detaylar (product_id, detay_id) VALUES (?,?)", pid, d);
+                                nBag++;
+                            }
+                    }
+                }
+                if (t.Contains("payment_methods"))
+                {
+                    c.Calistir("UPDATE payment_methods SET active=1 WHERE name IN ('Nakit','Kredi Kartı')");
+                    if (ekOdemeler.Any(k => k != "NAKIT" && k != "KREDIKARTI"))
+                        c.Calistir("UPDATE payment_methods SET active=1 WHERE name LIKE 'Yemek Kart%'");
+                }
+                c.Onayla();
+                var ic = Butunluk(c);
+                int fkSon = FkIhlal(c);
+                if (ic != "ok" || fkSon > fkOnce)
+                {
+                    c.Dispose();
+                    SqliteConnection.ClearAllPools();
+                    foreach (var ek in new[] { "", "-wal", "-shm", "-journal" }) try { File.Delete(hedefDb + ek); } catch (IOException) { }
+                    throw new HataMesaji(ic != "ok"
+                        ? $"Yazılan veritabanı integrity_check'ten geçmedi ({(ic.Length > 200 ? ic[..200] : ic)}); bozuk dosya silindi."
+                        : $"Yazılan veritabanında yabancı anahtar hatası çıktı ({fkSon - fkOnce} yeni); bozuk dosya silindi.");
+                }
+                // Şablon WAL kipindeyse çıktı da öyle kalsın (kapanışta -wal içeriği ana dosyaya yazılır)
+                if (c.IlkJournal == "wal") c.Calistir("PRAGMA journal_mode=WAL");
             }
-            if (t.Contains("payment_methods"))
-            {
-                c.Calistir("UPDATE payment_methods SET active=1 WHERE name IN ('Nakit','Kredi Kartı')");
-                if (ekOdemeler.Any(k => k != "NAKIT" && k != "KREDIKARTI"))
-                    c.Calistir("UPDATE payment_methods SET active=1 WHERE name LIKE 'Yemek Kart%'");
-            }
-            c.Onayla();
-            var ic = Butunluk(c);
-            int fkSon = FkIhlal(c);
-            if (ic != "ok" || fkSon > fkOnce)
-            {
-                c.Dispose();
-                SqliteConnection.ClearAllPools();
-                foreach (var ek in new[] { "", "-wal", "-shm", "-journal" }) try { File.Delete(hedefDb + ek); } catch (IOException) { }
-                throw new HataMesaji(ic != "ok"
-                    ? $"Yazılan veritabanı integrity_check'ten geçmedi ({(ic.Length > 200 ? ic[..200] : ic)}); bozuk dosya silindi."
-                    : $"Yazılan veritabanında yabancı anahtar hatası çıktı ({fkSon - fkOnce} yeni); bozuk dosya silindi.");
-            }
-            // Şablon WAL kipindeyse çıktı da öyle kalsın (kapanışta -wal içeriği ana dosyaya yazılır)
-            if (c.IlkJournal == "wal") c.Calistir("PRAGMA journal_mode=WAL");
+        }
+        catch
+        {
+            // Durdurulan / yarıda kalan işin veritabanı (şablonun menüsüz kopyası) teslim klasöründe kalıp yanlışlıkla kurulmasın
+            SqliteConnection.ClearAllPools();
+            foreach (var ek in new[] { "", "-wal", "-shm", "-journal" }) try { File.Delete(hedefDb + ek); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
         }
         SqliteConnection.ClearAllPools();
         foreach (var ek in new[] { "-wal", "-shm" }) if (File.Exists(hedefDb + ek)) File.Delete(hedefDb + ek);

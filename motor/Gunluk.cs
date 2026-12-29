@@ -9,8 +9,9 @@ namespace UrunMotor;
 ///   - PostgreSQL açıkken "gunluk" tablosuna; mesaj sütunu uygulama anahtarıyla (AES-GCM) şifreli;
 ///   - yedek modda şifreli dosyalara: &lt;kurulum klasörü&gt;\log\yyyy-MM-dd.log.enc, yazılamıyorsa
 ///     %LOCALAPPDATA%\UrunResimIndirici\log. Her satır ayrı AES-GCM: base64( nonce[12] | etiket[16] | şifreli metin ).
-///     Dosya anahtarı programın içindeki sabitten türetilir (karartma). Arayüz (arayuz/gunluk.js), motor çalışmıyorken
-///     aynı biçimde yazar. Veritabanı açılınca bu dosyalar oraya taşınıp silinir.
+///     Motorun yazdığı satırlar bu bilgisayara özel uygulama anahtarıyla ("enc1:…", Windows DPAPI ile korunur) şifrelenir.
+///     Arayüz (arayuz/gunluk.js), motor çalışmıyorken "motor kapandı" gibi satırları programdaki sabitten türetilen anahtarla
+///     yazar (yalnızca karartma); ikisi de okunur. Veritabanı açılınca bu dosyalar oraya taşınıp silinir.
 /// Saklama süresi 15 gündür (günlüklerde dükkân adları geçer; KVKK saklama süresiyle aynı), açılışta eskiler silinir.
 /// </summary>
 public static class Gunluk
@@ -70,6 +71,7 @@ public static class Gunluk
     /// <summary>Tek satırı çözer; bozuk / başka anahtarla yazılmış satırda null döner.</summary>
     public static string Coz(string satir)
     {
+        if (satir != null && satir.TrimStart().StartsWith(UygulamaAnahtari.Onek, StringComparison.Ordinal)) return UygulamaAnahtari.Coz(satir.Trim(), "gunluk");
         try
         {
             var b = Convert.FromBase64String(satir.Trim());
@@ -157,7 +159,10 @@ public static class Gunluk
     {
         try
         {
-            var satir = Sifrele($"{zaman:HH:mm:ss} [{kaynak}] {maskeli}");
+            var duz = $"{zaman:HH:mm:ss} [{kaynak}] {maskeli}";
+            string satir;
+            try { satir = UygulamaAnahtari.Sifrele(duz, "gunluk"); }
+            catch { satir = Sifrele(duz); }        // anahtar dosyası okunamıyor / yazılamıyor: satır yine de kaybolmasın
             lock (Kilit)
             {
                 var yol = DosyaYolu(zaman);

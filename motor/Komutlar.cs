@@ -16,9 +16,9 @@ public static class Komutlar
     {
         var n = a[k];
         if (n == null) return v;
-        if (n.GetValueKind() == System.Text.Json.JsonValueKind.Number) return n.GetValue<double>();
+        if (n.GetValueKind() == System.Text.Json.JsonValueKind.Number) return double.Parse(n.ToJsonString(), Py.CI);
         if (n.GetValueKind() == System.Text.Json.JsonValueKind.String && double.TryParse(Py.Strip(n.GetValue<string>()).Replace(',', '.'),
-                System.Globalization.NumberStyles.Float, Py.CI, out var d)) return d;
+                System.Globalization.NumberStyles.Float, Py.CI, out var d) && double.IsFinite(d)) return d;
         if (n.GetValueKind() == System.Text.Json.JsonValueKind.String && n.GetValue<string>().Trim().Length > 0)
             throw new HataMesaji($"'{n.GetValue<string>()}' sayı değil (Fiyat/KDV sayı olmalı).");
         return v;
@@ -36,6 +36,17 @@ public static class Komutlar
     }
     static List<string> L(JsonObject a, string k) =>
         a[k] is JsonArray d ? d.Where(x => x != null).Select(x => x.GetValue<string>()).ToList() : new List<string>();
+
+    /// <summary>Resim kütüphanesindeki ürün klasörü ve ürün adı; ikisi de kütüphanenin dışına çıkamaz.</summary>
+    static string UrunKlasoru(JsonObject a, out string ad)
+    {
+        var kok = S(a, "cikti"); ad = S(a, "ad");
+        if (kok.Length == 0) throw new HataMesaji("Resim ana klasörü seçilmedi.");
+        var klasor = Sql.KlasorYolu(kok, S(a, "yol"));
+        if (ad.Trim(' ', '.').Length == 0 || ad.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 || !Temizlik.AltindaMi(klasor, kok))
+            throw new HataMesaji("Geçersiz ürün ya da kategori adı.");
+        return klasor;
+    }
 
     /// <summary>Arayüzün gönderdiği canlı (Pro db) ve kaynak (müşteri SQL yedekleri) yollarını Temizlik'e bildirir.</summary>
     static void KorunanlariAyarla(JsonObject a) => Temizlik.CanliYollariAyarla(L(a, "canli"), L(a, "kaynak"));
@@ -260,7 +271,7 @@ public static class Komutlar
                 if (cikti.Length == 0) throw new HataMesaji("Resim ana klasörü seçilmedi.");
                 int toplam = Say(k), sira = 0;
                 bool ustune = B(a, "vtUstune");
-                var elle = L(a, "elle").ToHashSet();                    // bu oturumda "Dosya seç" ile konan resimler
+                var elle = L(a, "elle").ToHashSet();                    // bu oturumda "Dosya seç" / "Farklı resim" ile seçilenler
                 var basarisiz = await Arama.HepsiniIndir(k, cikti, Math.Max(1, I(a, "adet", 1)), S(a, "ek"), c.Log,
                     (yol, u, durum, resim) =>
                     {
@@ -273,7 +284,7 @@ public static class Komutlar
                     },
                     B(a, "klasorArama"), B(a, "yenile"), Kirpmalar(a), c.T, Program.Surum, S(a, "yerelArsiv"),
                     Dogrulayici(a, c, Metin.YemekListesiMi(k)) is { } dg ? (kat, u, d) => dg(d, u.Ad, u.Arama, kat.Yol) : null,
-                    vt, (kat, u) => ustune && !elle.Contains($"{kat.Yol}/{u.Ad}"));
+                    vt, (kat, u) => ustune && !elle.Contains($"{kat.Yol}/{u.Ad}"), (kat, u) => elle.Contains($"{kat.Yol}/{u.Ad}"));
                 return new JsonObject
                 {
                     ["metin"] = yeni, ["basarisiz"] = new JsonArray(basarisiz.Select(x => (JsonNode)x).ToArray()),
@@ -284,8 +295,8 @@ public static class Komutlar
             case "resim_yenile":
             {
                 // Galeriden "Farklı resim": daha önce kullanılanlar hariç yeni resim
-                var cikti = S(a, "cikti"); var yol = S(a, "yol"); var ad = S(a, "ad");
-                var klasor = Sql.KlasorYolu(cikti, yol);
+                var cikti = S(a, "cikti"); var yol = S(a, "yol");
+                var klasor = UrunKlasoru(a, out var ad);
                 var kayit = Arama.KullanilanOku(cikti);
                 var anahtar = $"{yol.Replace('/', Path.DirectorySeparatorChar)}/{ad}";
                 if (!kayit.TryGetValue(anahtar, out var liste)) kayit[anahtar] = liste = new();
@@ -301,12 +312,11 @@ public static class Komutlar
             case "resim_ayarla":
             {
                 // Galeriden "Dosya seç": kullanıcının seçtiği resim 600×600 yapılıp konur
-                var klasor = Sql.KlasorYolu(S(a, "cikti"), S(a, "yol"));
-                var ad = S(a, "ad");
-                var hedef = Path.Combine(klasor, ad + ".jpg");
-                foreach (var f in Arama.MevcutResimler(klasor, ad)) try { File.Delete(Path.Combine(klasor, f)); } catch { }
-                if (!Resim.KareJpegKaydet(await File.ReadAllBytesAsync(S(a, "dosya"), c.T), hedef, kucukDeOlur: true))
-                    throw new HataMesaji("Seçilen dosya resim olarak açılamadı.");
+                var klasor = UrunKlasoru(a, out var ad);
+                // Eski resim ancak yenisi hazır olunca silinir (seçilen dosya açılamazsa eskisi kalır)
+                var jpeg = Resim.KareJpeg(await File.ReadAllBytesAsync(S(a, "dosya"), c.T), kucukDeOlur: true)
+                           ?? throw new HataMesaji("Seçilen dosya resim olarak açılamadı.");
+                var hedef = Arama.ResimDegistir(klasor, ad, jpeg);
                 var kayit = Arama.KullanilanOku(S(a, "cikti"));
                 if (kayit.TryGetValue($"{S(a, "yol").Replace('/', Path.DirectorySeparatorChar)}/{ad}", out var l) && l.Remove(Arama.YedekIsareti))
                     Arama.KullanilanYaz(S(a, "cikti"), kayit);
@@ -316,8 +326,8 @@ public static class Komutlar
 
             case "resim_sil":
             {
-                var klasor = Sql.KlasorYolu(S(a, "cikti"), S(a, "yol"));
-                foreach (var f in Arama.MevcutResimler(klasor, S(a, "ad"))) File.Delete(Path.Combine(klasor, f));
+                var klasor = UrunKlasoru(a, out var ad);
+                foreach (var f in Arama.MevcutResimler(klasor, ad)) File.Delete(Path.Combine(klasor, f));
                 return new JsonObject { ["resim"] = null };
             }
 
@@ -366,6 +376,9 @@ public static class Komutlar
                 // KVKK: teslim çıktısı düz yazılır; uygulamanın firma arşivindeki kopyası şifrelenir (arsiv = Firmalar\<firma>)
                 var arsiv = S(a, "arsiv"); var firmalarKok = S(a, "firmalar");
                 var hedefYol = S(a, "hedef");
+                if (arsiv.Length > 0 && firmalarKok.Length > 0 && !string.Equals(Path.GetDirectoryName(Path.GetFullPath(arsiv).TrimEnd(Path.DirectorySeparatorChar)),
+                        Path.GetFullPath(firmalarKok).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                    throw new HataMesaji("Firma adı geçersiz: arşiv klasörü Firmalar klasörünün altında olmalı.");
                 if (arsiv.Length > 0 && firmalarKok.Length > 0 && hedefYol.Length > 0 && Temizlik.AltindaMi(hedefYol, firmalarKok))
                     throw new HataMesaji("Teslim klasörü, şifreli firma arşivinin (Firmalar) içinde olamaz. Ayarlar → Teslim klasörü'nden başka bir klasör seç.");
                 void Arsivle(string dosya)
@@ -655,6 +668,7 @@ public static class Komutlar
                     {
                         ["klasor"] = d.Klasor, ["ad"] = d.Ad, ["imha"] = d.ImhaEdildi, ["sonIs"] = d.SonIs.ToString("yyyy-MM-dd HH:mm", Py.CI),
                         ["kalanGun"] = d.KalanGun, ["sifreli"] = d.Sifreli, ["duz"] = d.Duz,
+                        ["otomatik"] = d.Uygulamanin || Kvkk.KokUygulamanin(S(a, "firmalar")),
                     }).ToArray()),
                 };
             }
@@ -673,13 +687,17 @@ public static class Komutlar
                 int gun = Kvkk.GunSiniri(I(a, "gun", Kvkk.VarsayilanGun));
                 Kvkk.AdlariTarafsizlastir(firmalar);
                 var kodlar = new JsonArray();
-                foreach (var k in Kvkk.SuresiDolanlar(firmalar, gun, DateTime.Now))
+                // Kullanıcının seçtiği klasörde uygulamanın oluşturmadığı klasörler de olabilir (başka işlerinin yedekleri): sormadan dokunulmaz
+                bool yalniz = !elle && !Kvkk.KokUygulamanin(firmalar);
+                if (yalniz && Kvkk.Durum(firmalar, gun, DateTime.Now).Count(d => !d.ImhaEdildi && !d.Uygulamanin) is > 0 and var yabanci)
+                    c.Log($"KVKK: Firmalar klasöründe uygulamanın oluşturmadığı {yabanci} klasör var; otomatik şifreleme ve imha bunlara dokunmadı (Temizlik bölümünden elle yapabilirsin).");
+                foreach (var k in Kvkk.SuresiDolanlar(firmalar, gun, DateTime.Now, yalniz))
                 {
                     try { kodlar.Add(Kvkk.FirmaImha(k, firmalar, $"{(elle ? "elle: süresi dolanlar" : "otomatik: açılış")} ({gun} gün saklama)", c.Log).FirmaKodu); }
                     catch (Exception e) when (e is not OperationCanceledException) { c.Log($"  ✗ Bir firma arşivi imha edilemedi: {(e is HataMesaji ? e.Message : e.GetType().Name)}"); }
                 }
                 if (kodlar.Count > 0) c.Log($"KVKK: saklama süresi ({gun} gün) dolan {kodlar.Count} firmanın kişisel verileri imha edildi.");
-                int sifrelenen = Kvkk.EskiDuzleriSifrele(firmalar, c.Log);
+                int sifrelenen = Kvkk.EskiDuzleriSifrele(firmalar, c.Log, yalniz);
                 if (sifrelenen > 0) c.Log($"KVKK: önceki sürümün firma klasörlerine düz yazdığı {sifrelenen} dosya şifrelendi (düz kopya için Temizlik → Çözüp kaydet).");
                 return new JsonObject { ["imha"] = kodlar, ["sifrelenen"] = sifrelenen };
             }

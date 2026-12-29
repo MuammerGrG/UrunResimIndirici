@@ -227,9 +227,11 @@ public static class DbResim
         CodePagesEncodingProvider.Instance.GetEncoding(1254, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
     };
     static readonly UTF8Encoding KatiUtf8 = new(false, true);
-    static string Utf8Onar(string s)
+    // Türkçe harflerin (ve €, – gibi işaretlerin) UTF-8'deki ilk baytı tek baytlı okununca bu harflerden biri olur
+    static readonly char[] Utf8Izi = { 'Â', 'Ã', 'Ä', 'Å', 'â' };
+    internal static string Utf8Onar(string s)
     {
-        if (s.All(char.IsAscii)) return s;
+        if (s.IndexOfAny(Utf8Izi) < 0) return s;
         foreach (var k in TekBayt)
             try { return KatiUtf8.GetString(k.GetBytes(s)); }
             catch (ArgumentException) { }                    // bu kodlamadan gelmiyor ya da UTF-8 değil: ad zaten doğru

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -18,11 +19,63 @@ public static class Arama
             AutomaticDecompression = DecompressionMethods.All,
             ConnectTimeout = TimeSpan.FromSeconds(15),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            ConnectCallback = Baglan,
         }) { Timeout = Timeout.InfiniteTimeSpan };
         h.DefaultRequestHeaders.UserAgent.ParseAdd(Ua);
         h.DefaultRequestHeaders.AcceptLanguage.ParseAdd("tr-TR,tr;q=0.9,en;q=0.8");
         return h;
     }
+
+    /// <summary>
+    /// Resim adresleri arama sonuçlarından gelir: bir site adresi (ya da yönlendirmeyi) modem, yazıcı gibi yerel ağdaki
+    /// bir aygıta çevirebilir. Bu istemci yalnızca internete bağlanır. Vekil sunucu (proxy) kullanılıyorsa ona dokunulmaz.
+    /// </summary>
+    static async ValueTask<Stream> Baglan(SocketsHttpConnectionContext b, CancellationToken t)
+    {
+        var s = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            var host = b.DnsEndPoint.Host;
+            if (string.Equals(b.InitialRequestMessage.RequestUri?.IdnHost, host, StringComparison.OrdinalIgnoreCase))
+            {
+                var adresler = (await Dns.GetHostAddressesAsync(host, t)).Where(a => !YerelAdresMi(a)).ToArray();
+                if (adresler.Length == 0) throw new HttpRequestException($"{host} yerel ağa çıkıyor, bağlanılmadı.");
+                await s.ConnectAsync(adresler, b.DnsEndPoint.Port, t);
+            }
+            else await s.ConnectAsync(b.DnsEndPoint, t);
+            return new NetworkStream(s, ownsSocket: true);
+        }
+        catch { s.Dispose(); throw; }
+    }
+
+    /// <summary>Bu bilgisayar, yerel ağ ya da bağlantı-yerel adres mi (internet adresi değil)?</summary>
+    internal static bool YerelAdresMi(IPAddress a)
+    {
+        if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
+        if (IPAddress.IsLoopback(a)) return true;
+        if (a.AddressFamily == AddressFamily.InterNetworkV6)
+            return a.IsIPv6LinkLocal || a.IsIPv6SiteLocal || a.IsIPv6UniqueLocal || a.Equals(IPAddress.IPv6Any);
+        var b = a.GetAddressBytes();
+        return b[0] is 0 or 10 or 127 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254);
+    }
+
+    /// <summary>Cevap gövdesini en çok <paramref name="azami"/> bayt okur; daha büyükse null (bellek dolmasın).</summary>
+    internal static async Task<byte[]> SinirliOku(HttpResponseMessage c, int azami, CancellationToken t)
+    {
+        if (c.Content.Headers.ContentLength > azami) return null;
+        await using var akis = await c.Content.ReadAsStreamAsync(t);
+        using var ms = new MemoryStream();
+        var tampon = new byte[81920];
+        int n;
+        while ((n = await akis.ReadAsync(tampon, t)) > 0)
+        {
+            if (ms.Length + n > azami) return null;
+            ms.Write(tampon, 0, n);
+        }
+        return ms.ToArray();
+    }
+
+    const int AzamiResimBayt = 25 * 1024 * 1024;
 
     static readonly (string, string)[] KategoriIpucu =
     {
@@ -410,8 +463,9 @@ public static class Arama
         try
         {
             lock (KayitKilit)
-                File.WriteAllText(Path.Combine(kok, ".kullanilan_resimler.json"),
-                    JsonSerializer.Serialize(veri, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+                // Yarım kalan yazma bütün kaydı bozmasın: önce geçici dosya, sonra yerine
+                Sql.AtomikYaz(Path.Combine(kok, ".kullanilan_resimler.json"), System.Text.Encoding.UTF8.GetBytes(
+                    JsonSerializer.Serialize(veri, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })));
         }
         catch { }
     }
@@ -424,6 +478,18 @@ public static class Arama
         return Directory.GetFiles(klasor).Select(Path.GetFileName)
             .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) && adlar.Contains(Py.Lower(f[..^4])))
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>Hazır JPEG'i ürünün resmi yapar: önce yeni dosya yazılır, sonra ürünün eski resimleri (ad_1, ad_2 …) silinir.</summary>
+    public static string ResimDegistir(string klasor, string ad, byte[] jpeg)
+    {
+        Directory.CreateDirectory(klasor);
+        var hedef = Path.Combine(klasor, ad + ".jpg");
+        var eskiler = MevcutResimler(klasor, ad).Select(f => Path.Combine(klasor, f))
+            .Where(f => !string.Equals(f, hedef, StringComparison.OrdinalIgnoreCase)).ToList();
+        Sql.AtomikYaz(hedef, jpeg);
+        foreach (var f in eskiler) try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return hedef;
     }
 
     public enum Durum { Var, Indi, Yedek, Yok, Brosur, Yerel, Vt }
@@ -556,9 +622,10 @@ public static class Arama
                     using var istek = new HttpRequestMessage(HttpMethod.Get, url);
                     istek.Headers.Accept.ParseAdd("image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
                     if (Uri.TryCreate(r.GetValueOrDefault("url"), UriKind.Absolute, out var sayfa)) istek.Headers.Referrer = sayfa;
-                    using var c = await Http.SendAsync(istek, cts.Token);
+                    using var c = await Http.SendAsync(istek, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                     if (c.StatusCode != HttpStatusCode.OK) continue;
-                    veri = await c.Content.ReadAsByteArrayAsync(cts.Token);
+                    veri = await SinirliOku(c, AzamiResimBayt, cts.Token);
+                    if (veri == null) continue;
                 }
                 catch when (!t.IsCancellationRequested) { continue; }
                 var gecici = Path.Combine(klasor, $".yeni_{Guid.NewGuid():N}");
@@ -572,7 +639,9 @@ public static class Arama
         finally
         {
             foreach (var x in adaylar) try { if (File.Exists(x.dosya)) File.Delete(x.dosya); } catch { }
-            foreach (var f in Directory.EnumerateFiles(klasor, ".yeni_*")) try { File.Delete(f); } catch { }
+            // Yarıda kalmış eski adaylar. Yeni olanlara dokunulmaz: aynı klasörde başka bir ürün iniyor olabilir ("Farklı resim").
+            foreach (var f in Directory.GetFiles(klasor, ".yeni_*"))
+                try { if (File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddMinutes(-15)) File.Delete(f); } catch { }
         }
         if (kaydedilen == 0 && yerel != null && YereldenKoy(yerel)) return (Durum.Yerel, 1);
         if (kaydedilen == 0)
@@ -601,18 +670,20 @@ public static class Arama
     public static async Task<List<string>> HepsiniIndir(List<Kategori> kategoriler, string cikti, int adet, string ek,
         Action<string> log, Action<string, Urun, Durum, string> olay, bool klasorArama, bool yenile,
         Dictionary<string, Kirpma> kirpmalar, CancellationToken t, string surum, string yerelArsiv = null,
-        Func<Kategori, Urun, List<string>, Task<int>> dogrula = null, DbResim.Secim vt = null, Func<Kategori, Urun, bool> vtUstune = null)
+        Func<Kategori, Urun, List<string>, Task<int>> dogrula = null, DbResim.Secim vt = null, Func<Kategori, Urun, bool> vtUstune = null,
+        Func<Kategori, Urun, bool> elleSecildi = null)
     {
         return await HepsiniIndir(kategoriler, cikti, adet, ek, log, olay, klasorArama, yenile, kirpmalar, t, surum, yerelArsiv, dogrula,
-            Metin.YemekListesiMi(kategoriler), vt, vtUstune);
+            Metin.YemekListesiMi(kategoriler), vt, vtUstune, elleSecildi);
     }
 
     public static async Task<List<string>> HepsiniIndir(List<Kategori> kategoriler, string cikti, int adet, string ek,
         Action<string> log, Action<string, Urun, Durum, string> olay, bool klasorArama, bool yenile,
         Dictionary<string, Kirpma> kirpmalar, CancellationToken t, string surum, string yerelArsiv,
-        Func<Kategori, Urun, List<string>, Task<int>> dogrula, bool yemek, DbResim.Secim vt = null, Func<Kategori, Urun, bool> vtUstune = null)
+        Func<Kategori, Urun, List<string>, Task<int>> dogrula, bool yemek, DbResim.Secim vt = null, Func<Kategori, Urun, bool> vtUstune = null,
+        Func<Kategori, Urun, bool> elleSecildi = null)
     {
-        int toplam = kategoriler.Sum(k => k.Urunler.Count);
+        int toplam = kategoriler.Sum(k => k.Urunler.Count), yazilamayan = 0;
         Directory.CreateDirectory(cikti);
         var kayit = KullanilanOku(cikti);
         log($"[v{surum}] {kategoriler.Count} klasör, {toplam} ürün. Çıktı: {Resim.Boyut}x{Resim.Boyut} JPEG\n");
@@ -625,39 +696,19 @@ public static class Arama
             foreach (var u in k.Urunler)
             {
                 t.ThrowIfCancellationRequested();
-                var hedef = Path.Combine(klasor, $"{u.Ad}.jpg");
-                var anahtar = $"{k.Yol.Replace('/', Path.DirectorySeparatorChar)}/{u.Ad}";
-                if (!kayit.TryGetValue(anahtar, out var liste)) kayit[anahtar] = liste = new();
-                bool ustune = vtUstune?.Invoke(k, u) ?? false;
-                if (kirpmalar != null && kirpmalar.TryGetValue(Metin.Norm(u.Ad), out var kp))
+                try
                 {
-                    // Müşterinin veritabanındaki düzgün boyutlu ürün fotoğrafı, broşürden kesilenden önce gelir
-                    var v = vt?.Bul(u.Ad) is { Kucuk: false } ? VtDene(u.Ad, klasor, liste, yenile, vt, ustune, log) : VtSonuc.Yok;
-                    if (v != VtSonuc.Yok)
-                    {
-                        if (v == VtSonuc.ZatenVar) log($"  ✓ {u.Ad} (zaten var, atlandı)");
-                        KullanilanYaz(cikti, kayit);
-                        olay(k.Yol, u, v == VtSonuc.Kondu ? Durum.Vt : Durum.Var, Sql.ResimBul(klasor, u.Ad));
-                        continue;
-                    }
-                    try
-                    {
-                        if (Resim.BrosurdenKes(kp.Dosya, kp.Kutu, hedef))
-                        {
-                            log($"  ✓ {u.Ad} (broşürden alındı)");
-                            olay(k.Yol, u, Durum.Brosur, hedef);
-                            continue;
-                        }
-                    }
-                    catch (Exception e) { log($"  {u.Ad}: broşürden kesilemedi ({e.GetType().Name}), internette aranıyor"); }
+                    await TekUrun(k, u, klasor);
+                    yazilamayan = 0;
                 }
-                var sorgu = Sorgu(u.Ad, u.Arama, k.Yol, ek, klasorArama);
-                var (durum, sayi) = await UrunIndir(u.Ad, sorgu, klasor, adet, log, liste, yenile, t, yerelArsiv, k.Yol,
-                    dogrula == null ? null : d => dogrula(k, u, d), yemek, vt, ustune);
-                if (sayi <= 0) basarisiz.Add($"{k.Yol.Replace("/", " / ")} / {u.Ad}");
-                KullanilanYaz(cikti, kayit);
-                olay(k.Yol, u, durum, Sql.ResimBul(klasor, u.Ad));
-                if (durum is not (Durum.Var or Durum.Yerel or Durum.Vt)) await Task.Delay(1500, t);
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException && !t.IsCancellationRequested)
+                {
+                    // Tek ürünün dosyası yazılamadı (başka programda açık, geçersiz ad…): iş sürsün. Üst üste oluyorsa sorun klasörde / disktedir.
+                    log($"  ✗ {u.Ad}: kaydedilemedi ({e.Message})");
+                    basarisiz.Add($"{k.Yol.Replace("/", " / ")} / {u.Ad}");
+                    olay(k.Yol, u, Durum.Yok, null);
+                    if (++yazilamayan >= 5) throw new HataMesaji("Resimler kaydedilemiyor: " + e.Message);
+                }
             }
             log("");
         }
@@ -668,5 +719,51 @@ public static class Arama
             foreach (var b in basarisiz) log("  - " + b);
         }
         return basarisiz;
+
+        async Task TekUrun(Kategori k, Urun u, string klasor)
+        {
+            var hedef = Path.Combine(klasor, $"{u.Ad}.jpg");
+            var anahtar = $"{k.Yol.Replace('/', Path.DirectorySeparatorChar)}/{u.Ad}";
+            if (!kayit.TryGetValue(anahtar, out var liste)) kayit[anahtar] = liste = new();
+            // Kullanıcının bu oturumda seçtiği resim ("Dosya seç" / "Farklı resim") yeniden indirmede ezilmez
+            if (!yenile && elleSecildi?.Invoke(k, u) == true && Sql.ResimBul(klasor, u.Ad) is { } secilen)
+            {
+                log($"  ✓ {u.Ad} (senin seçtiğin resim duruyor)");
+                olay(k.Yol, u, Durum.Var, secilen);
+                return;
+            }
+            bool ustune = vtUstune?.Invoke(k, u) ?? false;
+            if (kirpmalar != null && kirpmalar.TryGetValue(Metin.Norm(u.Ad), out var kp))
+            {
+                // Müşterinin veritabanındaki düzgün boyutlu ürün fotoğrafı, broşürden kesilenden önce gelir
+                var v = vt?.Bul(u.Ad) is { Kucuk: false } ? VtDene(u.Ad, klasor, liste, yenile, vt, ustune, log) : VtSonuc.Yok;
+                if (v != VtSonuc.Yok)
+                {
+                    if (v == VtSonuc.ZatenVar) log($"  ✓ {u.Ad} (zaten var, atlandı)");
+                    KullanilanYaz(cikti, kayit);
+                    olay(k.Yol, u, v == VtSonuc.Kondu ? Durum.Vt : Durum.Var, Sql.ResimBul(klasor, u.Ad));
+                    return;
+                }
+                try
+                {
+                    if (Resim.BrosurdenKes(kp.Dosya, kp.Kutu, hedef))
+                    {
+                        log($"  ✓ {u.Ad} (broşürden alındı)");
+                        // Daha önce adı yazılı yedek kart konduysa işareti kalkar: sonraki indirme bu resmi "yedek" sanıp değiştirmesin
+                        if (liste.Remove(YedekIsareti)) KullanilanYaz(cikti, kayit);
+                        olay(k.Yol, u, Durum.Brosur, hedef);
+                        return;
+                    }
+                }
+                catch (Exception e) { log($"  {u.Ad}: broşürden kesilemedi ({e.GetType().Name}), internette aranıyor"); }
+            }
+            var sorgu = Sorgu(u.Ad, u.Arama, k.Yol, ek, klasorArama);
+            var (durum, sayi) = await UrunIndir(u.Ad, sorgu, klasor, adet, log, liste, yenile, t, yerelArsiv, k.Yol,
+                dogrula == null ? null : d => dogrula(k, u, d), yemek, vt, ustune);
+            if (sayi <= 0) basarisiz.Add($"{k.Yol.Replace("/", " / ")} / {u.Ad}");
+            KullanilanYaz(cikti, kayit);
+            olay(k.Yol, u, durum, Sql.ResimBul(klasor, u.Ad));
+            if (durum is not (Durum.Var or Durum.Yerel or Durum.Vt)) await Task.Delay(1500, t);
+        }
     }
 }
