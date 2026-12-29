@@ -216,6 +216,10 @@ public static class Komutlar
 
             case "indir":
             {
+                // Seçili SQL / Satış / Pro şablonlarında ürün resmi varsa önce onlar alınır
+                if (a["vtDosyalar"] is JsonArray vtd)
+                    try { DbResim.GerekirseCikar(vtd.Select(x => x?.GetValue<string>()), c.Log); }
+                    catch (Exception e) when (e is not OperationCanceledException) { c.Log("Veritabanı resimleri okunamadı: " + e.Message); }
                 var metin = S(a, "metin");
                 var (yeni, yontem) = await Siniflandir(metin, Saglayici(a), c, B(a, "yapayZeka", true));
                 if (yontem != "hazir")
@@ -530,6 +534,26 @@ public static class Komutlar
                 c.Log("Veritabanı bağlantı bilgileri gösterildi (parola günlüğe yazılmadı).");
                 return b;
             }
+
+            case "db_resim_cikar":
+            {
+                var dosyalar = (a["dosyalar"] as JsonArray)?.Select(x => x?.GetValue<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList() ?? new();
+                if (dosyalar.Count == 0) throw new HataMesaji("Resimleri okunacak SQL yedeği ya da Pro veritabanı seçilmedi.");
+                c.Log($"Veritabanlarından ürün resimleri okunuyor ({dosyalar.Count} dosya)…");
+                var r = await Task.Run(() => DbResim.Cikar(dosyalar, c.Log), c.T);
+                c.Log($"Veritabanı resimleri: {DbResim.Klasor} ({DbResim.Sayi()} resim). Adı birebir tutan ürünlerde internetten önce bunlar kullanılır.");
+                return new JsonObject
+                {
+                    ["klasor"] = DbResim.Klasor, ["toplam"] = DbResim.Sayi(),
+                    ["dosyalar"] = new JsonArray(r.Select(x => (JsonNode)new JsonObject
+                    {
+                        ["dosya"] = x.Dosya, ["bicim"] = x.Bicim, ["bulunan"] = x.Bulunan, ["kaydedilen"] = x.Kaydedilen,
+                    }).ToArray()),
+                };
+            }
+
+            case "db_resim_durum":
+                return new JsonObject { ["klasor"] = DbResim.Klasor, ["toplam"] = DbResim.Sayi() };
 
             case "vt_yonetici":
             {

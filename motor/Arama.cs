@@ -455,6 +455,23 @@ public static class Arama
             }
             catch (Exception) { return false; }
         }
+        // Müşterinin kendi veritabanından (SQL yedeği / Pro) çıkarılmış, adı birebir tutan resim her şeyden önce gelir
+        if (!yenile)
+        {
+            string vt = null;
+            try { vt = DbResim.Bul(ad, kategoriYolu); } catch { }
+            if (vt != null)
+                try
+                {
+                    if (Resim.KareJpegKaydet(File.ReadAllBytes(vt), Path.Combine(klasor, $"{ad}.jpg"), kucukDeOlur: true))
+                    {
+                        kullanilan.Add("vt:" + vt);
+                        log($"  ✓ {ad} (veritabanındaki resim)");
+                        return (Durum.Yerel, 1);
+                    }
+                }
+                catch { }
+        }
         Yerel.Eslesme yerel = null;
         if (!string.IsNullOrWhiteSpace(yerelArsiv))
         {

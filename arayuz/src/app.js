@@ -479,12 +479,37 @@ function urunOlayi(o) {
   sonraki?.classList.add('calisiyor');
 }
 
-for (const id of ['adet', 'ek', 'klasorArama', 'otomatikCikti', 'resimKontrol']) {
+for (const id of ['adet', 'ek', 'klasorArama', 'otomatikCikti', 'resimKontrol', 'vtResim']) {
   $('#' + id).addEventListener('change', () => {
     const e = $('#' + id);
     ayarKaydet({ [id]: e.type === 'checkbox' ? e.checked : e.type === 'number' ? Math.max(1, Math.min(10, +e.value || 1)) : e.value });
   });
 }
+
+// ------------------------------------------------------------------ veritabanındaki resimler
+// SQL yedeği (tbl_urun.urunresim), Satış yedeği (hızlı satış butonları) ve Pro (product-images) içindeki ürün resimleri
+// Belgeler\UrunResimIndirici\Veritabani_Resimleri'ne çıkarılır; adı birebir tutan üründe internetten önce kullanılır.
+async function vtResimDurum() {
+  try {
+    const r = await motor('db_resim_durum', {}, { sessiz: true });
+    $('#vt-resim-durum').textContent = r.toplam ? `${r.toplam} veritabanı resmi hazır` : '';
+  } catch { /* sessiz */ }
+}
+$('#btn-vt-resim').onclick = async () => {
+  const dosyalar = await api.dosya.ac({
+    baslik: 'Resimleri alınacak SQL yedeği ya da Pro veritabanı', coklu: true,
+    ozellik: ['openFile', 'multiSelections'],
+    filtre: [{ name: 'SQL yedeği / Pro veritabanı', extensions: ['sql', 'db'] }, { name: 'Hepsi', extensions: ['*'] }],
+  });
+  if (!dosyalar?.length) return;
+  try {
+    const r = await motor('db_resim_cikar', { dosyalar }, { ad: 'Veritabanı resimleri okunuyor' });
+    const kayit = r.dosyalar.reduce((t, x) => t + x.kaydedilen, 0);
+    log(`Veritabanından ${kayit} ürün resmi alındı (toplam ${r.toplam}). Resimleri indirirken adı tutan ürünlerde bunlar kullanılacak.`);
+    vtResimDurum();
+  } catch (e) { log('Veritabanı resimleri alınamadı: ' + e.message); }
+};
+vtResimDurum();
 
 $('#btn-indir').onclick = async () => {
   if (!D.kategoriler.length) { log('Önce ürün listesini hazırla.'); adimaGit('liste'); return; }
@@ -499,7 +524,9 @@ $('#btn-indir').onclick = async () => {
     const r = await motor('indir', {
       metin: $('#metin').value, cikti: D.ayar.cikti, adet: +$('#adet').value || 1, ek: $('#ek').value,
       klasorArama: $('#klasorArama').checked, yenile: $('#yenile').checked, kirpmalar: D.kirpmalar, saglayici: saglayici(), yerelArsiv: D.ayar.yerelArsiv || '', resimKontrol: $('#resimKontrol').checked,
+      vtDosyalar: $('#vtResim').checked ? [D.ayar.sql, D.ayar.satisSql, D.ayar.proDb].filter(Boolean) : [],
     }, { ad: 'Resimler indiriliyor' });
+    vtResimDurum();
     $('#metin').value = r.metin;
     $('#yenile').checked = false;
     await listeyiYenile();
@@ -698,6 +725,7 @@ function formuDoldur() {
   $('#klasorArama').checked = !!a.klasorArama;
   $('#otomatikCikti').checked = a.otomatikCikti !== false;
   $('#resimKontrol').checked = a.resimKontrol !== false;
+  $('#vtResim').checked = a.vtResim !== false;
   for (const id of ['sql', 'satisSql', 'proDb', 'proKullanici', 'proOpsiyonlar']) $('#' + id).value = a[id] || '';
   $('#proIcecekOpsiyon').checked = !!a.proIcecekOpsiyon;
   $('#proDemoTemizle').checked = a.proDemoTemizle !== false;
