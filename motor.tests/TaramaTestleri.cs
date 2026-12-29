@@ -493,6 +493,35 @@ public class TaramaTestleri : IDisposable
         Assert.Equal("koyu", d.AyarOku()["tema"].GetValue<string>());
     }
 
+    // ================================================================== dışarıdan gelen dosyaları açan kütüphaneler
+    [Fact]
+    public void YalnizKullanilanResimBicimleriCozucuyeVerilir()
+    {
+        foreach (var f in new[] { SKEncodedImageFormat.Jpeg, SKEncodedImageFormat.Png })
+        {
+            using var b = new SKBitmap(8, 8);
+            using var im = SKImage.FromBitmap(b);
+            using var d = im.Encode(f, 90);
+            Assert.True(Resim.BilinenBicim(d.ToArray()), f.ToString());
+        }
+        Assert.True(Resim.BilinenBicim("GIF89a"u8));
+        Assert.True(Resim.BilinenBicim("RIFF....WEBPVP8 "u8));
+        Assert.True(Resim.BilinenBicim("BM........"u8));
+        Assert.False(Resim.BilinenBicim("II*\0........"u8));       // TIFF tabanlı ham fotoğraflar (DNG, NEF, CR2 …)
+        Assert.False(Resim.BilinenBicim("MM\0*........"u8));
+        Assert.False(Resim.BilinenBicim("RIFF....WAVE"u8));
+        Assert.False(Resim.BilinenBicim("<svg xmlns="u8));
+        Assert.Null(Resim.Coz(null));
+        Assert.Null(Resim.Coz(Array.Empty<byte>()));
+    }
+
+    [Fact]
+    public void SqliteBilinenAcigiKapatanSurumde()                         // CVE-2025-6965: 3.50.2'de düzeltildi
+    {
+        var y = YeniDb("surum.db", "CREATE TABLE t(a);");
+        Assert.True(Version.Parse(Oku(y, "SELECT sqlite_version()")[0]) >= new Version(3, 50, 2));
+    }
+
     [Fact]
     public void PowershellBicimindekiOzetOkunur()
     {

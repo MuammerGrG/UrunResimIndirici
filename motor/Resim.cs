@@ -21,11 +21,22 @@ public static class Resim
     /// büyük JPEG küçültülerek açılır, küçültülemeyen reddedilir.</summary>
     internal const long AzamiPiksel = 100_000_000;
 
+    /// <summary>Resim çözücüsü; tanınmayan biçimde null. Yalnızca programın kullandığı biçimler (JPEG, PNG, GIF, WebP, BMP, ICO)
+    /// çözücüye verilir: internetten gelen veri, hiç kullanılmayan ham fotoğraf (DNG) çözücüsü gibi karmaşık kodlara ulaşmaz.</summary>
+    internal static SKCodec KodAc(byte[] veri) => BilinenBicim(veri) ? SKCodec.Create(new MemoryStream(veri)) : null;
+
+    internal static bool BilinenBicim(ReadOnlySpan<byte> v)
+    {
+        ReadOnlySpan<byte> jpeg = [0xFF, 0xD8, 0xFF], png = [0x89, 0x50, 0x4E, 0x47], ico = [0, 0, 1, 0];
+        return v.StartsWith(jpeg) || v.StartsWith(png) || v.StartsWith("GIF8"u8) || v.StartsWith("BM"u8) || v.StartsWith(ico)
+            || (v.Length >= 12 && v.StartsWith("RIFF"u8) && v[8..].StartsWith("WEBP"u8));
+    }
+
     public static SKBitmap Coz(byte[] veri)
     {
         try
         {
-            using var kod = SKCodec.Create(new MemoryStream(veri));
+            using var kod = KodAc(veri);
             if (kod == null) return null;
             int en = kod.Info.Width, boy = kod.Info.Height;
             foreach (var olcek in new[] { 0.5f, 0.25f, 0.125f })
@@ -50,7 +61,7 @@ public static class Resim
     {
         try
         {
-            using var kod = SKCodec.Create(new MemoryStream(veri));
+            using var kod = KodAc(veri);
             if (kod == null) return null;
             return (kod.Info.Width, kod.Info.Height);
         }

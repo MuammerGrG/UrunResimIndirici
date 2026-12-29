@@ -214,7 +214,7 @@ public static class TekResim
     {
         try
         {
-            using var kod = SKCodec.Create(new MemoryStream(veri));
+            using var kod = Resim.KodAc(veri);
             if (kod == null) return "";
             return kod.EncodedFormat switch
             {
