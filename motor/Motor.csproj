@@ -35,7 +35,7 @@
     <PackageReference Include="System.IO.Packaging" Version="10.0.16" />
     <PackageReference Include="PDFtoImage" Version="4.1.1" />
     <!-- PDFtoImage'ın getirdiği PDFium eski; menü PDF'leri dışarıdan geldiği için okuyucu güncel tutulur -->
-    <PackageReference Include="bblanchon.PDFium.Win32" Version="161.0.8206" />
+    <PackageReference Include="bblanchon.PDFium.Win32" Version="162.0.8244" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <!-- KVKK: firma arşiv anahtarlarını Windows DPAPI ile korumak için -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
