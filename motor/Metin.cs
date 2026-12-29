@@ -195,11 +195,14 @@ public static class Metin
     static readonly Regex Bosluk = new(@"\s+", RegexOptions.CultureInvariant);
     public static string PorsNorm(string s) => Py.Strip(Bosluk.Replace(Py.Lower(TrCevir(s ?? "")), " "));
 
-    static readonly Regex YasakKarakter = new(@"[\\/:*?""<>|]+", RegexOptions.CultureInvariant);
+    static readonly Regex YasakKarakter = new(@"[\\/:*?""<>|\x00-\x08\x0e-\x1b\x7f]+", RegexOptions.CultureInvariant);
+    /// <summary>Dosya / klasör adı olabilecek metin. Yalnızca nokta ve boşluktan oluşan ad (". .", ".. ") boş sayılır:
+    /// Windows bunları "bu klasör" ya da "üst klasör" diye yorumlayabilir.</summary>
     public static string GuvenliAd(string s)
     {
         s = Py.RStrip(Py.Strip(YasakKarakter.Replace(s ?? "", "")), ".");
-        return Bosluk.Replace(s, " ");
+        s = Bosluk.Replace(s, " ");
+        return s.Trim(' ', '.').Length == 0 ? "" : s;
     }
 
     /// <summary>Türkçe büyük harf: i→İ, ı→I</summary>
@@ -244,7 +247,7 @@ public static class Metin
         else if (t.Contains(',')) t = t.Replace(",", ".");
         else if (BinlikNokta.IsMatch(t)) t = t.Replace(".", "");
         if (!PyFloat(t, out var v)) return null;
-        return v > 0 ? v : null;
+        return v > 0 && double.IsFinite(v) ? v : null;
     }
 
     /// <summary>Python float(): baş/son boşluk, +/- işareti, "1e3", "inf" gibi biçimler.</summary>

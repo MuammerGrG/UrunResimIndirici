@@ -214,7 +214,7 @@ public static class TekResim
     {
         try
         {
-            using var kod = SKCodec.Create(new MemoryStream(veri));
+            using var kod = Resim.KodAc(veri);
             if (kod == null) return "";
             return kod.EncodedFormat switch
             {
@@ -629,14 +629,15 @@ public static class TekResim
                     var klasor = Sql.KlasorYolu(kok, string.Join("/", parcalar));
                     hedef = Path.Combine(klasor, ad + ".jpg");
                     bicim = "jpg";
-                    foreach (var f in Arama.MevcutResimler(klasor, ad)) try { File.Delete(Path.Combine(klasor, f)); } catch (IOException) { }
                 }
                 var veri = await Kaynak(a, c);
                 var (cikti, uzanti) = Isle(veri, boyutlandir, dolgu, bicim);
                 hedef = hedef.Length == 0 ? Path.Combine(GeciciKlasor(), $"tek_{Guid.NewGuid():N}.{uzanti}") : UzantiUydur(hedef, uzanti);
                 hedef = AdKisalt(hedef);
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(hedef)));
-                await File.WriteAllBytesAsync(hedef, cikti, c.T);
+                // Kütüphanedeki eski resim ancak yenisi indirilip işlendikten sonra değişir (inmezse eskisi kalır)
+                if (kok != null) Arama.ResimDegistir(Path.GetDirectoryName(hedef), Path.GetFileNameWithoutExtension(hedef), cikti);
+                else await File.WriteAllBytesAsync(hedef, cikti, c.T);
                 using var son = Resim.Coz(cikti);
                 // Stok resimlerde atıf: dosyanın yanına <ad>_atif.txt (kütüphanede kökteki _atiflar.txt listesine eklenir)
                 string atifDosya = null;

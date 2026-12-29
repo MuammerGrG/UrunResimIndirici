@@ -15,7 +15,7 @@ namespace UrunMotor;
 /// </summary>
 public static class Program
 {
-    public const string Surum = "4.2.3";
+    public const string Surum = "4.3.0";
 
     static readonly object YazKilit = new();
     static TextWriter _cikis;
@@ -48,20 +48,26 @@ public static class Program
         var giris = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         Gonder(new { olay = "hazir", surum = Surum });
         Gunluk.Yaz($"Motor v{Surum} başladı");
+        if (Veritabani.AnaSurec) _ = Task.Run(() => Temizlik.EskiGecicileriSil());
         var gorevler = new List<Task>();
         string satir;
         while ((satir = await giris.ReadLineAsync()) != null)
         {
             if (string.IsNullOrWhiteSpace(satir)) continue;
-            JsonNode istek;
-            try { istek = JsonNode.Parse(satir); }
-            catch (JsonException) { Gonder(new { olay = "log", id = 0, metin = "Motor: bozuk istek atlandı." }); continue; }
-            var id = istek?["id"]?.GetValue<long>() ?? 0;
-            var komut = istek?["komut"]?.GetValue<string>() ?? "";
-            var arg = istek?["arg"] as JsonObject ?? new JsonObject();
+            long id, hedef = 0; string komut; JsonObject arg;
+            try
+            {
+                var istek = JsonNode.Parse(satir) as JsonObject ?? throw new JsonException();
+                id = istek["id"]?.GetValue<long>() ?? 0;
+                komut = istek["komut"]?.GetValue<string>() ?? "";
+                arg = istek["arg"] as JsonObject ?? new JsonObject();
+                if (komut == "iptal") hedef = arg["id"]?.GetValue<long>() ?? 0;
+            }
+            // Beklenmeyen türde bir alan (ör. id metin) motoru düşürmesin
+            catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or ArgumentException)
+            { Gonder(new { olay = "log", id = 0, metin = "Motor: bozuk istek atlandı." }); continue; }
             if (komut == "iptal")
             {
-                var hedef = arg["id"]?.GetValue<long>() ?? 0;
                 // İş tam bu anda bitip CTS'sini kapatmış olabilir: iptal sessizce yok sayılır (motor çökmesin)
                 if (Isler.TryGetValue(hedef, out var c)) IptalEt(c);
                 Gonder(new { id, tamam = true, sonuc = (object)null });
@@ -78,6 +84,7 @@ public static class Program
             try { await Task.WhenAll(gorevler).WaitAsync(TimeSpan.FromSeconds(180)); } catch { }
         foreach (var c in Isler.Values) IptalEt(c);
         try { await Task.WhenAll(gorevler).WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
+        if (Veritabani.AnaSurec) Temizlik.CozulmusGunlukleriSil();
         // Günlük kuyruğu yazılır, veritabanı (bu süreç başlattıysa) durdurulur
         try { Veritabani.Durdur(); } catch { }
         return 0;
@@ -117,7 +124,7 @@ public static class Program
             var sonuc = await Komutlar.Yurut(komut, arg, ctx);
             Gonder(new JsonObject { ["id"] = id, ["tamam"] = true, ["sonuc"] = sonuc });
         }
-        catch (OperationCanceledException) when (t.IsCancellationRequested)
+        catch (Exception) when (t.IsCancellationRequested)   // iptal sırasında ağ / dosya hatası da "durduruldu"dur
         {
             Gonder(new { id, tamam = false, hata = "İşlem durduruldu.", kod = "iptal" });
         }

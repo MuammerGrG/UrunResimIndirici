@@ -122,6 +122,8 @@ SADECE şu JSON'u döndür:
     static readonly string[] MistralModeller = { "mistral-small-latest", "mistral-medium-latest" };
 
     static HttpClient Http => Arama.Http;
+    // Ollama bu bilgisayarda çalışır; ortak istemci (Arama.Http) yalnızca internete bağlanır
+    static readonly HttpClient OllamaHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
 
     // ------------------------------------------------------------------ nabız (uzun beklemelerde log)
     sealed class Nabiz : IDisposable
@@ -173,8 +175,10 @@ SADECE şu JSON'u döndür:
     {
         using var nabiz = new Nabiz(log, (n, sn) => n.Gelen > 0 ? $"   … {model} yazıyor ({sn} sn, {n.Gelen} karakter geldi)"
             : n.Dusunce > 0 ? $"   … {model} düşünüyor ({sn} sn)" : $"   … {model} bekleniyor ({sn} sn)");
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={Uri.EscapeDataString(anahtar)}";
+        // Anahtar adreste değil başlıkta gider: adresler vekil sunucu / hata kayıtlarına yazılabilir
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:streamGenerateContent?alt=sse";
         using var istek = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(govde.ToJsonString(), Encoding.UTF8, "application/json") };
+        istek.Headers.TryAddWithoutValidation("x-goog-api-key", anahtar.Trim());
         using var baglanti = CancellationTokenSource.CreateLinkedTokenSource(t);
         baglanti.CancelAfter(TimeSpan.FromSeconds(okumaSn));
         HttpResponseMessage c;
@@ -220,7 +224,11 @@ SADECE şu JSON'u döndür:
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(t);
             cts.CancelAfter(TimeSpan.FromSeconds(20));
-            var js = await Http.GetStringAsync($"https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key={Uri.EscapeDataString(anahtar)}", cts.Token);
+            using var istek = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200");
+            istek.Headers.TryAddWithoutValidation("x-goog-api-key", anahtar.Trim());
+            using var c = await Http.SendAsync(istek, cts.Token);
+            c.EnsureSuccessStatusCode();
+            var js = await c.Content.ReadAsStringAsync(cts.Token);
             if (JsonNode.Parse(js)?["models"] is JsonArray ms)
                 foreach (var m in ms)
                 {
@@ -848,7 +856,7 @@ SADECE şu JSON'u döndür:
         HttpResponseMessage c;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(t);
         cts.CancelAfter(TimeSpan.FromSeconds(900));
-        try { c = await Http.PostAsync(OllamaUrl + "/api/chat", new StringContent(govde.ToJsonString(), Encoding.UTF8, "application/json"), cts.Token); }
+        try { c = await OllamaHttp.PostAsync(OllamaUrl + "/api/chat", new StringContent(govde.ToJsonString(), Encoding.UTF8, "application/json"), cts.Token); }
         catch (HttpRequestException) { throw new HataMesaji("Ollama çalışmıyor. ollama.com'dan kur, sonra: ollama pull " + OllamaModel); }
         using (c)
         {
@@ -1054,6 +1062,9 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         catch (JsonException) { throw new HataMesaji("Menü okunamadı: yapay zekânın cevabı bozuk geldi, tekrar dene."); }
     }
 
+    /// <summary>JSON sayısı; metinden okunmuş da olsa kodda yazılmış (int) da olsa.</summary>
+    static double Sayisal(JsonValue v) => v.TryGetValue<double>(out var d) ? d : double.Parse(v.ToJsonString(), Py.CI);
+
     // Python truthiness / str() taklidi
     static bool Dolu(JsonNode n) => n switch
     {
@@ -1063,7 +1074,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         JsonValue v => v.GetValueKind() switch
         {
             JsonValueKind.String => v.GetValue<string>().Length > 0,
-            JsonValueKind.Number => v.GetValue<double>() != 0,
+            JsonValueKind.Number => Sayisal(v) != 0,
             JsonValueKind.True => true,
             _ => false,
         },
@@ -1084,7 +1095,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
                     case JsonValueKind.True: return "True";
                     case JsonValueKind.False: return "False";
                     case JsonValueKind.Number:
-                        return TamSayiMi(v) ? v.ToJsonString() : Py.FloatRepr(v.GetValue<double>());
+                        return TamSayiMi(v) ? v.ToJsonString() : Py.FloatRepr(Sayisal(v));
                 }
                 return v.ToJsonString();
             default: return n.ToJsonString();
@@ -1098,7 +1109,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         if (v is JsonValue jv)
         {
             var k = jv.GetValueKind();
-            if (k == JsonValueKind.Number) { var d = jv.GetValue<double>(); return d > 0 ? d : null; }
+            if (k == JsonValueKind.Number) { var d = Sayisal(jv); return d > 0 ? d : null; }
             if (k is JsonValueKind.True) return 1.0;
             if (k is JsonValueKind.False) return null;
             if (k == JsonValueKind.String && jv.GetValue<string>() == "") return null;
@@ -1112,7 +1123,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         if (n is not JsonValue v) return null;
         switch (v.GetValueKind())
         {
-            case JsonValueKind.Number: return (int)Math.Truncate(v.GetValue<double>());
+            case JsonValueKind.Number: return (int)Math.Truncate(Sayisal(v));
             case JsonValueKind.True: return 1;
             case JsonValueKind.False: return 0;
             case JsonValueKind.String:
@@ -1127,7 +1138,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         if (n is not JsonValue v) return null;
         switch (v.GetValueKind())
         {
-            case JsonValueKind.Number: return v.GetValue<double>();
+            case JsonValueKind.Number: return Sayisal(v);
             case JsonValueKind.True: return 1;
             case JsonValueKind.False: return 0;
             case JsonValueKind.String:
@@ -1135,6 +1146,10 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         }
         return null;
     }
+
+    // Yapay zekânın cevabındaki satır sonu, satır satır okunan listeye yeni ürün / başlık eklemesin
+    static readonly Regex SatirSonu = new(@"[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+", RegexOptions.CultureInvariant);
+    static string TekSatir(string s) => SatirSonu.Replace(s, " ");
 
     public sealed record Brosur(string Metin, Dictionary<string, Arama.Kirpma> Kirpmalar, List<string> Farklar);
 
@@ -1164,7 +1179,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
                         var e = Metin.PorsiyonEtiketi(Str(po["ad"], ""));
                         if (e.Length > 0) pors.Add(new Porsiyon(e, F(po["fiyat"])));
                     }
-            var satir = ad + " | " + Str(uo["arama"], ad).Replace("|", " ");
+            var satir = ad + " | " + TekSatir(Str(uo["arama"], ad).Replace("|", " "));
             bool fv = fiyat.HasValue && fiyat.Value != 0;
             if (fv || pors.Count > 0) satir += " | " + (fv ? Py.G(fiyat.Value) : "");
             if (pors.Count > 0) satir += " | " + Metin.PorsiyonlariYaz(pors);
@@ -1192,7 +1207,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
             cikti.AddRange(gruplar[(kat, pisme, tip)]);
         }
         List<string> Dizi(string k) => (Dolu(vo?[k]) && vo[k] is JsonArray a ? a : new JsonArray())
-            .Select(PyStr).Where(x => Py.Strip(x).Length > 0).ToList();
+            .Select(x => TekSatir(PyStr(x))).Where(x => Py.Strip(x).Length > 0).ToList();
         var odeme = Dizi("odeme");
         if (odeme.Count > 0) { cikti.Add(""); cikti.Add("ÖDEME: " + string.Join(", ", odeme)); }
         return new Brosur(string.Join("\n", cikti), kirp, Dizi("farklar"));
@@ -1211,8 +1226,8 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
     }
 
     /// <summary>Sayfa sayfa gelen broşür JSON'larını birleştirir: aynı kategori|tip|ad tek ürün (boş fiyat/porsiyon
-    /// sonrakinden doldurulur), ödeme yöntemleri tekrarsız, resim kutuları atılır.</summary>
-    internal static JsonObject BrosurBirlestir(IEnumerable<JsonNode> sayfalar, bool farklarKoru = false)
+    /// sonrakinden doldurulur), ödeme yöntemleri tekrarsız; resim kutuları <paramref name="resimKoru"/> değilse atılır.</summary>
+    internal static JsonObject BrosurBirlestir(IEnumerable<JsonNode> sayfalar, bool farklarKoru = false, bool resimKoru = false)
     {
         var urunler = new JsonArray();
         var odeme = new JsonArray();
@@ -1234,10 +1249,11 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
                     {
                         if (!Dolu(eski["fiyat"]) && Dolu(uo["fiyat"])) eski["fiyat"] = uo["fiyat"].DeepClone();
                         if (!Dolu(eski["porsiyonlar"]) && Dolu(uo["porsiyonlar"])) eski["porsiyonlar"] = uo["porsiyonlar"].DeepClone();
+                        if (resimKoru && !Dolu(eski["resim"]) && Dolu(uo["resim"])) eski["resim"] = uo["resim"].DeepClone();
                         continue;
                     }
                     var yeni = (JsonObject)uo.DeepClone();
-                    yeni["resim"] = null;
+                    if (!resimKoru) yeni["resim"] = null;
                     gorulen[anahtar] = yeni;
                     urunler.Add(yeni);
                 }
@@ -1253,20 +1269,56 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
         return new JsonObject { ["urunler"] = urunler, ["odeme"] = odeme, ["farklar"] = farklar };
     }
 
+    /// <summary>Bir istekte okunan resim sayısı; daha çok sayfalı menü bu boyda gruplarla okunup birleştirilir.</summary>
+    internal const int GrupBoyu = 6;
+    const int AzamiPdfSayfasi = 24;
+
+    /// <summary>Gruptaki sayfa numaralarını (1…) bütün dosyalar içindeki sıraya çevirir: broşürden kesme doğru resimden yapılır.</summary>
+    internal static void SayfaKaydir(JsonNode cevap, int once)
+    {
+        if (once == 0 || cevap is not JsonObject o || o["urunler"] is not JsonArray us) return;
+        foreach (var u in us.OfType<JsonObject>())
+            if (u["resim"] is JsonObject r) r["sayfa"] = (Dolu(r["sayfa"]) ? PyInt(r["sayfa"]) ?? 1 : 1) + once;
+    }
+
+    /// <summary>Menü / broşür resimlerini okur. Altıdan çok resim varsa gruplar hâlinde: hiçbir sayfa sessizce atlanmaz.</summary>
     public static async Task<Brosur> BrosurOku(IList<string> dosyalar, string listeMetni, Saglayici s, Action<string> log, CancellationToken t)
     {
         var liste = Py.Strip(listeMetni ?? "");
+        var cevaplar = new List<JsonNode>();
+        Exception ilkHata = null;
+        for (int i = 0; i < dosyalar.Count; i += GrupBoyu)
+        {
+            var grup = dosyalar.Skip(i).Take(GrupBoyu).ToList();
+            log($"Broşür{(liste.Length > 0 ? " + liste" : "")} okunuyor ({(dosyalar.Count > GrupBoyu ? $"{i + 1}-{i + grup.Count}. resim, toplam {dosyalar.Count}" : $"{grup.Count} resim")})...");
+            try
+            {
+                var j = await GrupOku(grup, liste, s, log, t);
+                SayfaKaydir(j, i);
+                cevaplar.Add(j);
+            }
+            catch (Exception e) when (dosyalar.Count > GrupBoyu && e is HataMesaji)
+            {
+                ilkHata ??= e;
+                log($"  ! {i + 1}-{i + grup.Count}. resimler okunamadı ({e.Message}); bunları ayrıca okutman gerekecek.");
+            }
+        }
+        if (cevaplar.Count == 0) throw ilkHata ?? new HataMesaji("Menü okunamadı.");
+        // Yazılı liste her grupla ayrı karşılaştırıldığından grupların "sadece listede" notları birleşince yanlış olur
+        return BrosurJsonMetne(cevaplar.Count == 1 ? cevaplar[0] : BrosurBirlestir(cevaplar, farklarKoru: liste.Length == 0, resimKoru: true), dosyalar);
+    }
+
+    /// <summary>En çok <see cref="GrupBoyu"/> resmi, çalışan ilk sağlayıcıyla okur. Resim kutusunu yalnızca Gemini güvenilir verir; ötekilerinki atılır.</summary>
+    static async Task<JsonNode> GrupOku(IList<string> grup, string liste, Saglayici s, Action<string> log, CancellationToken t)
+    {
         var listeNotu = liste.Length > 0
             ? "\nAyrıca müşterinin YAZILI LİSTESİ aşağıda; broşürle karşılaştır, fiyatlarda bunu esas al:\n-----\n" +
               (liste.Length > 12000 ? liste[..12000] : liste) + "\n-----"
             : "";
-        var ilk6 = dosyalar.Take(6).ToList();
-        var istem = BirlesikPrompt.Replace("{n}", ilk6.Count.ToString()).Replace("{liste_notu}", listeNotu);
-        log($"Broşür{(listeNotu.Length > 0 ? " + liste" : "")} okunuyor ({ilk6.Count} resim)...");
-        if (s.Ad == "ollama")
-            return BrosurJsonMetne(JsonCoz(await Ollama(ilk6, s.Model, istem, t)), ilk6) with { Kirpmalar = new() };
-        return await Zincir(s, log, t,
-            async () => BrosurJsonMetne(JsonCoz(await Gemini(ilk6, s.GeminiAnahtar, s.Model, istem, log, t, jsonMod: true, resimBoyu: 2048)), ilk6),
+        var istem = BirlesikPrompt.Replace("{n}", grup.Count.ToString()).Replace("{liste_notu}", listeNotu);
+        if (s.Ad == "ollama") return BrosurBirlestir(new[] { JsonCoz(await Ollama(grup, s.Model, istem, t)) }, farklarKoru: true);
+        return await Zincir<JsonNode>(s, log, t,
+            async () => JsonCoz(await Gemini(grup, s.GeminiAnahtar, s.Model, istem, log, t, jsonMod: true, resimBoyu: 2048)),
             async () =>
             {
                 log("   (Groq ile broşür fotoğrafları kesilmez, resimler internetten bulunur)");
@@ -1276,7 +1328,7 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
                 var groqNotu = kisa.Length > 0
                     ? "\nAyrıca müşterinin YAZILI LİSTESİ aşağıda; fiyatlarda bunu esas al:\n-----\n" + kisa + "\n-----"
                     : "";
-                var sayfalar = Resim.PdfleriAc(ilk6);
+                var sayfalar = Resim.PdfleriAc(grup, AzamiPdfSayfasi, log);
                 var cevaplar = new List<JsonNode>();
                 Exception sonHata = null;
                 for (int i = 0; i < sayfalar.Count; i++)
@@ -1297,12 +1349,12 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
                 var birlesik = BrosurBirlestir(cevaplar, farklarKoru: sayfalar.Count == 1 && kisa.Length == liste.Length);
                 if (((JsonArray)birlesik["urunler"]).Count == 0)
                     throw sonHata as HataMesaji ?? new HataMesaji("Groq broşürden ürün çıkaramadı" + (sonHata != null ? $" ({sonHata.GetType().Name})" : ""));
-                return BrosurJsonMetne(birlesik, ilk6) with { Kirpmalar = new() };
+                return birlesik;
             },
             async () =>
             {
                 log("   (NVIDIA ile broşür fotoğrafları kesilmez, resimler internetten bulunur; sayfalar tek tek okunur)");
-                var sayfalar = Resim.PdfleriAc(ilk6);
+                var sayfalar = Resim.PdfleriAc(grup, AzamiPdfSayfasi, log);
                 var cevaplar = new List<JsonNode>();
                 Exception sonHata = null;
                 for (int i = 0; i < sayfalar.Count; i++)
@@ -1321,12 +1373,17 @@ SADECE şu JSON'u döndür: {"aramalar":[{"no":1,"arama":"..."}]}
                 var birlesik = BrosurBirlestir(cevaplar, farklarKoru: sayfalar.Count == 1);
                 if (((JsonArray)birlesik["urunler"]).Count == 0)
                     throw sonHata as HataMesaji ?? new HataMesaji("NVIDIA broşürden ürün çıkaramadı" + (sonHata != null ? $" ({sonHata.GetType().Name})" : ""));
-                return BrosurJsonMetne(birlesik, ilk6) with { Kirpmalar = new() };
+                return birlesik;
             },
             async () =>
             {
                 log("   (Mistral ile broşür fotoğrafları kesilmez, resimler internetten bulunur)");
-                return BrosurJsonMetne(JsonCoz(await Mistral(ilk6, s.MistralAnahtar, istem, log, t, jsonMod: true)), ilk6) with { Kirpmalar = new() };
+                var sayfalar = Resim.PdfleriAc(grup, AzamiPdfSayfasi, log);
+                var cevaplar = new List<JsonNode>();
+                foreach (var parca in sayfalar.Chunk(GrupBoyu))
+                    cevaplar.Add(JsonCoz(await Mistral(parca, s.MistralAnahtar,
+                        BirlesikPrompt.Replace("{n}", parca.Length.ToString()).Replace("{liste_notu}", listeNotu), log, t, jsonMod: true)));
+                return BrosurBirlestir(cevaplar, farklarKoru: cevaplar.Count == 1);
             });
     }
 }

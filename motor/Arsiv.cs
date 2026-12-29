@@ -122,6 +122,7 @@ public static class Arsiv
         var a = new byte[ParcaBoyu]; var b = new byte[ParcaBoyu];
         int na = TamOku(giris, a);
         long sira = 0;
+        var uz = new byte[4];
         using var g = new AesGcm(anahtar, 16);
         while (true)
         {
@@ -131,7 +132,6 @@ public static class Arsiv
             var nonce = RandomNumberGenerator.GetBytes(12);
             var sifreli = new byte[na]; var etiket = new byte[16];
             g.Encrypt(nonce, a.AsSpan(0, na), sifreli, etiket, Aad(kimlik, sira, son));
-            Span<byte> uz = stackalloc byte[4];
             BinaryPrimitives.WriteInt32LittleEndian(uz, na);
             cikis.Write(uz); cikis.Write(nonce); cikis.Write(etiket); cikis.Write(sifreli);
             if (son) break;

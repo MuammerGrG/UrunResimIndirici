@@ -16,13 +16,18 @@ bulamazsa **Ayarlar → Eski sürümün ayarlarını içe aktar** ile `ayarlar.j
 
 ## Kullanım
 1. **Kaynak** — menü resimlerini sürükle ya da yazılı listeyi yapıştır. İkisi birden varsa broşürdeki
-   ürün fotoğrafları kesilir, fiyatlar yazılı listeden alınır. Excel ve hazır resim klasörü/zip de olur.
+   ürün fotoğrafları kesilir, fiyatlar yazılı listeden alınır. Altıdan çok sayfalı menü bölüm bölüm okunup
+   birleştirilir. Excel ve hazır resim klasörü/zip de olur.
 2. **Ürün listesi** — sağda kategoriler, fiyatlar ve porsiyonlar (Az / Tam / 1,5 / Duble…) canlı görünür;
    soldaki metinden düzelt.
 3. **Resimler** — tek tuşla indirir. Beğenmediğin resimde **Farklı resim** ya da **Dosya seç**;
-   dosyayı karta sürükleyip bırakmak da olur.
+   dosyayı karta sürükleyip bırakmak da olur; elle seçtiğin resmi toplu indirme değiştirmez. Çıktı için seçtiğin SQL yedeği, Satış yedeği ya da Pro
+   veritabanında ürünün resmi varsa internette aramadan o kullanılır (**Veritabanındaki resimleri kullan**);
+   başka bir yedekten almak için **Veritabanından resim al…**. Yalnızca ürün tabloları okunur. Pro resimleri
+   ayrı tuttuğu için `product-images` klasörü `.db` dosyasının yanında olmalı.
 4. **POS çıktısı** — `.sql` yedeği ya da Pro veritabanı düz olarak `Teslim\<firma>` klasörüne yazılır;
-   uygulamanın `Firmalar\<firma>` arşivindeki kopyası şifrelenir (aşağıdaki KVKK bölümü).
+   uygulamanın `Firmalar\<firma>` arşivindeki kopyası şifrelenir (aşağıdaki KVKK bölümü). Yedek mysqldump,
+   HeidiSQL ya da phpMyAdmin'den olabilir.
 
 ### Araçlar
 - **Tek Resim** — listeden, firmadan ve POS çıktısından bağımsız: bir ürün adı ya da kelime yaz, tek
@@ -36,13 +41,14 @@ bulamazsa **Ayarlar → Eski sürümün ayarlarını içe aktar** ile `ayarlar.j
 - **Müzik İndirici** — YouTube'dan MP3 (128 / 192 / 320 kbps): tek parça ya da bağlantı, sanatçının en
   iyileri, YouTube listesi, Spotify listesi / albümü (herkese açık sayfadan, anahtarsız) ve ülkeye göre
   YouTube Top 50. Canlı, remix, cover gibi sürümler atlanır; her sanatçıya ayrı klasör, var olan şarkılar
-  tekrar inmez. İlk kullanımda ücretsiz yt-dlp ve ffmpeg bir kez indirilir.
+  tekrar inmez. İlk kullanımda ücretsiz yt-dlp, ffmpeg ve YouTube'un artık gerektirdiği Deno bir kez indirilir.
 - **Temizlik** — önceki firmadan kalan çıktı / arşiv dosyalarını ve geçici menü klasörlerini listeler, seçilenleri
   Geri Dönüşüm Kutusu'na gönderir. Resim kütüphanesine, seçili kaynak yedeklere, Pro yedeklerine ve POS
   programının canlı veritabanına (-wal / -shm dahil) dokunmaz.
   **Yeni firma** oturumu (liste, ürünler, firma adı, seçili dosyalar) sıfırlar.
 - **Günlükler** — yerel veritabanında şifreli tutulur (mesajlar AES-GCM); veritabanı yoksa kurulum klasöründeki
-  `log\` altında (yazılamazsa `%LOCALAPPDATA%\UrunResimIndirici\log`) gün gün şifreli dosyalarda. Dükkân adları
+  `log\` altında (yazılamazsa `%LOCALAPPDATA%\UrunResimIndirici\log`) gün gün, bu bilgisayara özel anahtarla
+  şifrelenmiş dosyalarda. Dükkân adları
   geçebildiği için **15 gün** saklanır (KVKK), API anahtarları yazılmaz; düz metin log tutulmaz.
   **Ayarlar → Logları aç/çöz** ile okunur.
 
@@ -68,6 +74,8 @@ program kapanınca durur.
   ürünler, fiyatlar, porsiyonlar, opsiyonlar, resimler, hızlı satış butonları ve ödeme yöntemi tanımları
   (Nakit, Kredi Kartı, yemek kartları — işletme ayarıdır, kişisel veri değildir) kalır. Şifreli asılların
   anahtarı yok edilir, klasör `firma-xxxxxxxx` adını alır. **Temizlik** panelinden elle de yapılabilir.
+  Kendiliğinden imha yalnızca programın oluşturduğu firma klasörlerinde çalışır; arşiv klasörüne sonradan konmuş
+  başka klasörler listede "elle" görünür ve ancak sen istersen imha edilir.
 - Her imha, kişisel veri içermeyen yalnızca-ekleme imha kaydına yazılır (Temizlik → İmha kaydı).
 - **Anonim kopya oluştur**: kişisel sütunlar maskelenmiş (Müşteri 1, 05xx xxx xx xx, "-", Örnek Firma) kopya.
 - Teslim klasörüne ve POS programının canlı veritabanına hiçbir zaman dokunulmaz.
@@ -85,9 +93,10 @@ Ayarlar, resim kütüphanesi ve firma dosyaları korunur.
 ## Geliştirme
 | Klasör | İçerik |
 |---|---|
-| `motor/` | C# (.NET 8) motor: liste ayrıştırma, resim arama/indirme, SQL ve SQLite yazıcı, Excel |
+| `motor/` | C# (.NET 10) motor: liste ayrıştırma, resim arama/indirme, SQL ve SQLite yazıcı, Excel |
 | `motor.tests/` | Motorun testleri (eski Python sürümünün çıktılarıyla birebir karşılaştırma) |
 | `arayuz/` | Electron arayüz; motorla satır satır JSON konuşur |
 
 Yeni sürüm: `arayuz/package.json` içindeki `version` değerini artırıp `main` dalına gönder.
-GitHub Actions testleri çalıştırır, kurulum dosyasını derler ve **Releases**'e ekler (~10 dk).
+GitHub Actions testleri çalıştırır, kurulum dosyasını derler, yayındaki sürümün üstüne güncellemeyi dener ve
+**Releases**'e ekler (~15 dk). Bilinen güvenlik açığı olan bir paket varsa yayın durur.

@@ -156,8 +156,15 @@ public sealed class DosyaDepo : IDepo
 
     static JsonObject JsonDosya(string yol)
     {
-        try { return File.Exists(yol) ? JsonNode.Parse(File.ReadAllText(yol, Encoding.UTF8)) as JsonObject : null; }
-        catch (Exception e) when (e is JsonException or IOException) { return null; }
+        for (int i = 0; ; i++)
+            try { return File.Exists(yol) ? JsonNode.Parse(File.ReadAllText(yol, Encoding.UTF8)) as JsonObject : null; }
+            // Virüs tarayıcı / yedekleme dosyayı kısa süre kilitleyebilir: "ayar yok" sayılıp üzerine boş ayar yazılmasın
+            catch (IOException) when (i < 20) { Thread.Sleep(50); }
+            catch (JsonException)
+            {
+                try { File.Copy(yol, yol + ".bozuk", true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                return null;
+            }
     }
 
     static void AtomikYaz(string yol, string metin)

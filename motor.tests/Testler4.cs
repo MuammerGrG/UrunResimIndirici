@@ -450,8 +450,25 @@ public class MotorSurecTestleri
         si.ArgumentList.Add(Path.Combine(b, "Motor.dll"));
         foreach (var a in ekArg) si.ArgumentList.Add(a);
         si.Environment["LOG_KLASORU"] = logKlasoru;
+        si.Environment["URUN_YEREL_KOK"] = Path.Combine(logKlasoru, "yerel");      // uygulama anahtarı da denemeye özel
         si.Environment.Remove("MOTOR_BEKLE");
         return si;
+    }
+
+    /// <summary>Günlük, onu yazan bilgisayarın / kullanıcının anahtarıyla şifrelidir: programın kendi log_coz komutuyla okunur.</summary>
+    static async Task<string> GunlukCoz(string logKlasoru, string dosya)
+    {
+        using var p = Process.Start(Baslat(logKlasoru));
+        await p.StandardInput.WriteLineAsync(new JsonObject { ["id"] = 1, ["komut"] = "log_coz", ["arg"] = new JsonObject { ["dosya"] = dosya } }.ToJsonString());
+        await p.StandardInput.FlushAsync();
+        while (await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(60)) is { } s)
+            if (JsonNode.Parse(s) is JsonObject o && o["id"]?.GetValue<long>() == 1 && o["tamam"] != null)
+            {
+                p.StandardInput.Close();
+                p.WaitForExit(30000);
+                return o["sonuc"]?["metin"]?.GetValue<string>() ?? "okunamadı: " + s;
+            }
+        return "cevap yok";
     }
 
     [Fact]
@@ -506,7 +523,8 @@ public class MotorSurecTestleri
             // motor kendi günlüğünü şifreli yazdı
             var dosya = Assert.Single(Directory.GetFiles(log, "*" + Gunluk.Uzanti));
             Assert.DoesNotContain("başladı", File.ReadAllText(dosya));
-            var duz = Gunluk.DosyaCoz(dosya);
+            Assert.All(File.ReadAllLines(dosya), s => Assert.StartsWith(UygulamaAnahtari.Onek, s));   // bu bilgisayara özel anahtarla
+            var duz = await GunlukCoz(log, dosya);
             Assert.Contains("Motor v" + Program.Surum + " başladı", duz);
             Assert.Contains("Bilinmeyen komut", duz);
         }

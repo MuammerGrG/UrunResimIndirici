@@ -153,6 +153,8 @@ public static class Veritabani
     static async Task IndirVeAc()
     {
         var zip = Path.Combine(Kok, $"postgresql-{PgSurum}.zip");
+        // Önceki denemeden kalan zip de açılmadan önce yeniden doğrulanır (bozulmuş dosya kurulumu hep engellemesin)
+        if (File.Exists(zip) && !string.Equals(await Ozet(zip), PgSha256, StringComparison.OrdinalIgnoreCase)) File.Delete(zip);
         if (!File.Exists(zip))
         {
             Exception son = null;
@@ -172,6 +174,12 @@ public static class Veritabani
         if (Directory.Exists(PgKlasor)) Directory.Delete(PgKlasor, true);
         Directory.Move(gecici, PgKlasor);
         try { File.Delete(zip); } catch { }
+    }
+
+    static async Task<string> Ozet(string dosya)
+    {
+        await using var f = File.OpenRead(dosya);
+        return Convert.ToHexString(await SHA256.HashDataAsync(f)).ToLowerInvariant();
     }
 
     static async Task Indir(string url, string hedef)
@@ -202,8 +210,7 @@ public static class Veritabani
                 }
             }
         }
-        string gercek;
-        await using (var f = File.OpenRead(gecici)) gercek = Convert.ToHexString(await SHA256.HashDataAsync(f)).ToLowerInvariant();
+        var gercek = await Ozet(gecici);
         if (!string.Equals(gercek, PgSha256, StringComparison.OrdinalIgnoreCase))
         {
             try { File.Delete(gecici); } catch { }
@@ -423,7 +430,9 @@ public static class Veritabani
         var p = ParolaOku() ?? throw new HataMesaji("Veritabanı parolası okunamadı.");
         await using var c = new NpgsqlConnection(Baglanti(Port.Value, p, "postgres"));
         await c.OpenAsync();
-        await using (var k = new NpgsqlCommand("SET password_encryption = 'scram-sha-256'", c)) await k.ExecuteNonQueryAsync();
+        // Komut hata verirse PostgreSQL metnini (parola içinde) kendi günlüğüne yazmasın
+        await using (var k = new NpgsqlCommand("SET password_encryption = 'scram-sha-256'; SET log_min_error_statement = 'panic'; " +
+                                               "SET log_statement = 'none'; SET log_min_duration_statement = -1", c)) await k.ExecuteNonQueryAsync();
         bool var_;
         await using (var k = new NpgsqlCommand("SELECT 1 FROM pg_roles WHERE rolname = @r", c))
         {

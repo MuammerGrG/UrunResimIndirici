@@ -30,14 +30,16 @@ public static class Satis
         if (string.IsNullOrEmpty(yol) || !File.Exists(yol)) return "NULL";
         using var img = Resim.Coz(File.ReadAllBytes(yol));
         if (img == null) return "NULL";
-        double oran = Math.Min((double)ButonGenislik / img.Width, (double)ButonYukseklik / img.Height);
-        int w = Math.Max(1, (int)Math.Round(img.Width * oran)), h = Math.Max(1, (int)Math.Round(img.Height * oran));
+        var alan = Resim.SeritsizAlan(img);
+        double oran = Math.Min((double)ButonGenislik / alan.Width, (double)ButonYukseklik / alan.Height);
+        int w = Math.Max(1, (int)Math.Round(alan.Width * oran)), h = Math.Max(1, (int)Math.Round(alan.Height * oran));
         using var tuval = new SKBitmap(ButonGenislik, ButonYukseklik);
         using (var c = new SKCanvas(tuval))
         {
             c.Clear(SKColors.White);
             using var p = new SKPaint { FilterQuality = SKFilterQuality.High, IsAntialias = true };
-            c.DrawBitmap(img, SKRect.Create((ButonGenislik - w) / 2, (ButonYukseklik - h) / 2, w, h), p);
+            c.DrawBitmap(img, SKRect.Create(alan.Left, alan.Top, alan.Width, alan.Height),
+                SKRect.Create((ButonGenislik - w) / 2, (ButonYukseklik - h) / 2, w, h), p);
         }
         var b64 = Convert.ToBase64String(Resim.Jpeg(tuval, 85));
         return "X'" + Convert.ToHexString(Encoding.ASCII.GetBytes(b64)) + "'";
@@ -54,9 +56,9 @@ public static class Satis
         CancellationToken iptal = default)
     {
         log ??= _ => { };
-        if (fiyat <= 0) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
+        if (!(fiyat > 0) || !double.IsFinite(fiyat)) throw new HataMesaji("Fiyat 0 veya eksi olamaz (yazar kasa kabul etmez).");
         Sql.KaynakCiktiDenetle(dumpYolu, ciktiYolu);
-        var (dump, crlf) = Sql.DumpOku(dumpYolu);
+        var (dump, crlf) = Sql.DumpOku(dumpYolu, out var kod);
         List<Sutun> Sut(string t)
         {
             try { return Sql.SutunlariBul(dump, t); }
@@ -128,9 +130,9 @@ public static class Satis
         // eski veriler silinir, yenileri yazılır
         foreach (var (tablo, satirlar) in new[] { (KategoriTablo, kSatir), (UrunTablo, uSatir), (HizliKategoriTablo, hkSatir), (HizliUrunTablo, huSatir) })
             dump = Sql.BolumuDoldur(dump, tablo, satirlar);
-        dump = Sql.EskiInsertleriDuzelt(dump);
+        dump = Sql.EskiInsertleriDuzelt(dump, kod);
         foreach (var (tablo, n) in new[] { (KategoriTablo, katSira.Count), (UrunTablo, uid), (HizliKategoriTablo, katSira.Count), (HizliUrunTablo, bid) })
-            dump = Regex.Replace(dump, @"(CREATE TABLE\s+`?" + Regex.Escape(tablo) + @"`?\s*\(.*?\n\)[^;]*?AUTO_INCREMENT=)\d+",
+            dump = Regex.Replace(dump, @"(CREATE TABLE\s+(?:IF NOT EXISTS\s+)?`?" + Regex.Escape(tablo) + @"`?\s*\(.*?\n\)[^;]*?AUTO_INCREMENT=)\d+",
                 m => m.Groups[1].Value + (n + 1), RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(ciktiYolu)));
