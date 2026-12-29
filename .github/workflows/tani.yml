@@ -1,0 +1,50 @@
+# Geçici tanı: sessiz kurulum neden bazen hiçbir şey kurmadan çıkıyor? (electron-builder 25 ve 26 karşılaştırması)
+name: Kurulum tanisi
+on:
+  push:
+    branches: [tani-kurulum]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        surum: ["25.1.8", "26.18.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Kurulum dosyasi
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force motor-cikti | Out-Null
+          Copy-Item "$env:WINDIR\System32\notepad.exe" motor-cikti/Motor.exe
+          cd arayuz
+          npm install --no-audit --no-fund --save-dev --save-exact electron-builder@${{ matrix.surum }}
+          npx electron-builder --win nsis --x64 --publish never
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: Tekrarli kurulum
+        shell: pwsh
+        run: |
+          $bas = Get-Date
+          $kur = (Get-ChildItem arayuz/dist/*.exe | Select-Object -First 1).FullName
+          $hata = 0
+          for ($n = 1; $n -le 25; $n++) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $kur -ArgumentList "/S" -Wait -PassThru
+            $s = $sw.Elapsed.TotalSeconds
+            $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter UrunResim.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            "{0,2}: kod={1} (0x{1:X8}) sure={2:N1} sn kurulu={3}" -f $n, $p.ExitCode, $s, [bool]$exe
+            if (-not $exe) { $hata++; continue }
+            $kaldir = Get-ChildItem $exe.DirectoryName -Filter "Uninstall*.exe" | Select-Object -First 1
+            Start-Process -FilePath $kaldir.FullName -ArgumentList "/S" -Wait
+            for ($i = 0; $i -lt 20 -and (Test-Path $exe.FullName); $i++) { Start-Sleep -Milliseconds 500 }
+            Remove-Item $exe.DirectoryName -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          "TOPLAM: 25 denemede $hata hata (electron-builder ${{ matrix.surum }})"
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $bas } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -match 'Application Error|Windows Error Reporting' } |
+            Select-Object -First 4 TimeCreated, ProviderName, Message | Format-List | Out-String -Width 220
