@@ -120,7 +120,21 @@ public static class Komutlar
     static readonly string[] ManavKategori = { "sebze", "meyve", "yesillik", "kuruyemis" };
 
     /// <summary>Kendine özel arama terimi olmayan ürünlere (ör. "Hot Chick") yapay zekâyla "acılı tavuk burger" gibi terim yazar.</summary>
-    static async Task<int> AramaTerimleriYaz(List<Kategori> k, Yapay.Saglayici s, Is c)
+    /// <summary>Arayüzün gönderdiği vtDosyalar: dizi → veritabanındaki resimler açık (seçili dosyalar öncelik sırasıyla),
+    /// yoksa kapalı.</summary>
+    static async Task<DbResim.Secim> VtSecim(JsonObject a, Is c, Action<string> log = null)
+    {
+        if (a["vtDosyalar"] is not JsonArray) return null;
+        var dosyalar = L(a, "vtDosyalar");
+        try { return await Task.Run(() => DbResim.Hazirla(dosyalar, log, c.T), c.T); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            c.Log("Veritabanındaki resimler kullanılamıyor: " + e.Message);
+            return null;
+        }
+    }
+
+    static async Task<int> AramaTerimleriYaz(List<Kategori> k, Yapay.Saglayici s, Is c, Func<string, bool> gereksiz = null)
     {
         if (s.Ad == "ollama" || !s.AnahtarVar) return 0;
         var eksik = new List<(Kategori kat, Urun u)>();
@@ -129,7 +143,7 @@ public static class Komutlar
             var ust = Metin.Norm(kat.Yol.Split('/')[0]);
             if (ManavKategori.Any(ust.Contains)) continue;
             foreach (var u in kat.Urunler)
-                if (Metin.PorsNorm(u.Arama) == Metin.PorsNorm(u.Ad)) eksik.Add((kat, u));
+                if (Metin.PorsNorm(u.Arama) == Metin.PorsNorm(u.Ad) && !(gereksiz?.Invoke(u.Ad) ?? false)) eksik.Add((kat, u));
         }
         if (eksik.Count == 0) return 0;
         c.Log($"{eksik.Count} ürün için yapay zekâyla arama terimi yazılıyor (doğru resim için)...");
@@ -216,10 +230,6 @@ public static class Komutlar
 
             case "indir":
             {
-                // Seçili SQL / Satış / Pro şablonlarında ürün resmi varsa önce onlar alınır
-                if (a["vtDosyalar"] is JsonArray vtd)
-                    try { DbResim.GerekirseCikar(vtd.Select(x => x?.GetValue<string>()), c.Log); }
-                    catch (Exception e) when (e is not OperationCanceledException) { c.Log("Veritabanı resimleri okunamadı: " + e.Message); }
                 var metin = S(a, "metin");
                 var (yeni, yontem) = await Siniflandir(metin, Saglayici(a), c, B(a, "yapayZeka", true));
                 if (yontem != "hazir")
@@ -229,9 +239,16 @@ public static class Komutlar
                 }
                 var k = Metin.ListeyiAyristir(yeni);
                 if (k.Count == 0) throw new HataMesaji("Önce menüyü okut veya ürün listesini yapıştır.");
+                var vt = await VtSecim(a, c);
+                if (vt != null && vt.Dosyalar.Sum(d => d.Adet) is > 0 and var vtResim)
+                {
+                    int eslesen = k.Sum(x => x.Urunler.Count(u => vt.Bul(u.Ad) != null));
+                    c.Log($"Seçili veritabanında {vtResim} ürün resmi var; " + (eslesen > 0 ? $"listedeki {eslesen} ürünle eşleşti.\n" : "listedeki adlarla eşleşen yok.\n"));
+                }
                 if (B(a, "yapayZeka", true))
                 {
-                    var yazildi = await AramaTerimleriYaz(k, Saglayici(a), c);
+                    // Resmi veritabanından gelecek ürün internette aranmaz, arama terimi gerekmez
+                    var yazildi = await AramaTerimleriYaz(k, Saglayici(a), c, B(a, "yenile") ? null : ad => vt?.Bul(ad) != null);
                     if (yazildi > 0)
                     {
                         var odemeSatirlari = Py.SplitLines(yeni).Select(Py.Strip).Where(Metin.OdemeSatiriMi).ToList();
@@ -242,6 +259,8 @@ public static class Komutlar
                 var cikti = S(a, "cikti");
                 if (cikti.Length == 0) throw new HataMesaji("Resim ana klasörü seçilmedi.");
                 int toplam = Say(k), sira = 0;
+                bool ustune = B(a, "vtUstune");
+                var elle = L(a, "elle").ToHashSet();                    // bu oturumda "Dosya seç" ile konan resimler
                 var basarisiz = await Arama.HepsiniIndir(k, cikti, Math.Max(1, I(a, "adet", 1)), S(a, "ek"), c.Log,
                     (yol, u, durum, resim) =>
                     {
@@ -253,7 +272,8 @@ public static class Komutlar
                         });
                     },
                     B(a, "klasorArama"), B(a, "yenile"), Kirpmalar(a), c.T, Program.Surum, S(a, "yerelArsiv"),
-                    Dogrulayici(a, c, Metin.YemekListesiMi(k)) is { } dg ? (kat, u, d) => dg(d, u.Ad, u.Arama, kat.Yol) : null);
+                    Dogrulayici(a, c, Metin.YemekListesiMi(k)) is { } dg ? (kat, u, d) => dg(d, u.Ad, u.Arama, kat.Yol) : null,
+                    vt, (kat, u) => ustune && !elle.Contains($"{kat.Yol}/{u.Ad}"));
                 return new JsonObject
                 {
                     ["metin"] = yeni, ["basarisiz"] = new JsonArray(basarisiz.Select(x => (JsonNode)x).ToArray()),
@@ -273,7 +293,7 @@ public static class Komutlar
                 var sorgu = Arama.Sorgu(ad, S(a, "arama", ad), yol, S(a, "ek"), B(a, "klasorArama"));
                 var yemek = S(a, "metin").Length == 0 || Metin.YemekListesiMi(Metin.ListeyiAyristir(S(a, "metin")));
                 var (durum, _) = await Arama.UrunIndir(ad, sorgu, klasor, 1, c.Log, liste, true, c.T, S(a, "yerelArsiv"), yol,
-                    Dogrulayici(a, c, yemek) is { } dg ? d => dg(d, ad, S(a, "arama", ad), yol) : null, yemek);
+                    Dogrulayici(a, c, yemek) is { } dg ? d => dg(d, ad, S(a, "arama", ad), yol) : null, yemek, await VtSecim(a, c));
                 Arama.KullanilanYaz(cikti, kayit);
                 return new JsonObject { ["durum"] = durum.ToString().ToLowerInvariant(), ["resim"] = Sql.ResimBul(klasor, ad) };
             }
@@ -535,25 +555,39 @@ public static class Komutlar
                 return b;
             }
 
-            case "db_resim_cikar":
+            case "db_resimleri":
             {
-                var dosyalar = (a["dosyalar"] as JsonArray)?.Select(x => x?.GetValue<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList() ?? new();
-                if (dosyalar.Count == 0) throw new HataMesaji("Resimleri okunacak SQL yedeği ya da Pro veritabanı seçilmedi.");
-                c.Log($"Veritabanlarından ürün resimleri okunuyor ({dosyalar.Count} dosya)…");
-                var r = await Task.Run(() => DbResim.Cikar(dosyalar, c.Log), c.T);
-                c.Log($"Veritabanı resimleri: {DbResim.Klasor} ({DbResim.Sayi()} resim). Adı birebir tutan ürünlerde internetten önce bunlar kullanılır.");
+                // Seçili veritabanlarındaki ürün resimleri listeyle ne kadar eşleşiyor, kaçının kütüphanede zaten resmi var?
+                c.Log("Veritabanındaki ürün resimleri okunuyor…");
+                var vt = await VtSecim(a, c, c.Log) ?? new DbResim.Secim();
+                var metin = S(a, "metin"); var cikti = S(a, "cikti");
+                // Başlıksız listede kategori (dolayısıyla kütüphanedeki yeri) indirirken belli olur: cakisan = -1 (bilinmiyor)
+                bool basliksiz = Metin.BasliksizMi(metin);
+                var kayit = cikti.Length > 0 ? Arama.KullanilanOku(cikti) : new();
+                var elle = L(a, "elle").ToHashSet();
+                int eslesen = 0, cakisan = 0;
+                var ornek = new JsonArray();
+                foreach (var kat in Metin.ListeyiAyristir(basliksiz ? Metin.YerelSiniflandir(metin) : metin))
+                    foreach (var u in kat.Urunler)
+                    {
+                        if (vt.Bul(u.Ad) is not { } r) continue;
+                        eslesen++;
+                        if (basliksiz || cikti.Length == 0 || r.Kucuk || elle.Contains($"{kat.Yol}/{u.Ad}")) continue;
+                        var isaretler = kayit.GetValueOrDefault($"{kat.Yol.Replace('/', Path.DirectorySeparatorChar)}/{u.Ad}") ?? new();
+                        if (isaretler.Contains(r.Isaret) || isaretler.Contains(Arama.YedekIsareti)
+                            || Arama.MevcutResimler(Sql.KlasorYolu(cikti, kat.Yol), u.Ad).Count == 0) continue;
+                        cakisan++;
+                        if (ornek.Count < 4) ornek.Add(u.Ad);
+                    }
                 return new JsonObject
                 {
-                    ["klasor"] = DbResim.Klasor, ["toplam"] = DbResim.Sayi(),
-                    ["dosyalar"] = new JsonArray(r.Select(x => (JsonNode)new JsonObject
+                    ["kimlik"] = vt.Kimlik, ["eslesen"] = eslesen, ["cakisan"] = basliksiz && eslesen > 0 ? -1 : cakisan, ["ornek"] = ornek,
+                    ["dosyalar"] = new JsonArray(vt.Dosyalar.Select(x => (JsonNode)new JsonObject
                     {
-                        ["dosya"] = x.Dosya, ["bicim"] = x.Bicim, ["bulunan"] = x.Bulunan, ["kaydedilen"] = x.Kaydedilen,
+                        ["yol"] = x.Yol, ["bicim"] = x.Bicim, ["adet"] = x.Adet, ["dosyasiYok"] = x.DosyasiYok, ["hata"] = x.Hata,
                     }).ToArray()),
                 };
             }
-
-            case "db_resim_durum":
-                return new JsonObject { ["klasor"] = DbResim.Klasor, ["toplam"] = DbResim.Sayi() };
 
             case "vt_yonetici":
             {

@@ -6,7 +6,8 @@ namespace UrunMotor;
 /// Önceki firmadan kalan dosyaların toplu temizliği.
 ///  - Firma çıktıları: &lt;Firmalar&gt;\&lt;Firma&gt;\ altındaki üretilmiş .sql, siparismatik.db kopyası, product-images,
 ///    menu.xlsx, liste.txt …
-///  - Geçici klasörler: %TEMP%\menu_pdf_* (PDF sayfaları) ve %TEMP%\menu_* (açılmış zip'ler).
+///  - Geçici klasörler: %TEMP%\menu_pdf_* (PDF sayfaları), %TEMP%\menu_* (açılmış zip'ler) ve %TEMP%\dbresim_*
+///    (ürün resimleri okunurken yarıda kalmış Pro veritabanı kopyası).
 /// Hiçbir zaman dokunulmayanlar: ortak resim kütüphanesi (Urun_Resimleri), POS programının canlı veritabanı
 /// (ayarlarda seçili Pro veritabanı / SQL yedekleri dahil), -wal / -shm / -journal dosyaları, *.yedek* yedekleri
 /// (hem .yedek-yyyyMMdd-HHmmss hem eski .yedek_ adları) ve siparismatik-pro veri klasörü.
@@ -151,7 +152,7 @@ public static class Temizlik
             foreach (var d in Directory.GetDirectories(gecici))
             {
                 var ad = Path.GetFileName(d);
-                var tur = PdfGecici.IsMatch(ad) ? "gecici_pdf" : ZipGecici.IsMatch(ad) ? "gecici_zip" : null;
+                var tur = PdfGecici.IsMatch(ad) ? "gecici_pdf" : ZipGecici.IsMatch(ad) ? "gecici_zip" : DbResim.GeciciMi(ad) ? "gecici_db" : null;
                 if (tur == null || !Uygun(d)) continue;
                 sonuc.Add(new Oge(Path.GetFullPath(d), tur, KlasorBoyutu(d), Directory.GetLastWriteTime(d), ""));
             }

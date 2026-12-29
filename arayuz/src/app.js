@@ -13,6 +13,8 @@ const D = {
   odeme: [],
   basliksiz: false,
   galeri: new Map(),     // "yol/ad" → {durum, resim}
+  vtEk: [],              // "Veritabanından resim al" ile bu firma için eklenen dosyalar: {yol, adet}
+  vtKarar: null,         // kütüphanede de resmi olan ürünlerde hangisi: {kimlik, ustune} (aynı soruyu tekrar sormamak için)
   isler: new Map(),      // süren uzun işlemler: id → ad (ekleme sırasıyla; Durdur en sonuncuyu durdurur)
   ciktiOk: false,
 };
@@ -377,7 +379,7 @@ $('#btn-resime-gec').onclick = () => adimaGit('resim');
 
 // ------------------------------------------------------------------ 3) resimler
 function kartAnahtar(yol, ad) { return yol + '/' + ad; }
-const durumYazi = { yerel: 'kendi arşivinden', var: 'hazır', indi: 'internetten', yedek: 'bulunamadı, adı yazılı kart', yok: 'bulunamadı', brosur: 'broşürden kesildi', bekliyor: 'sırada', elle: 'elle seçildi' };
+const durumYazi = { vt: 'veritabanından', yerel: 'kendi arşivinden', var: 'hazır', indi: 'internetten', yedek: 'bulunamadı, adı yazılı kart', yok: 'bulunamadı', brosur: 'broşürden kesildi', bekliyor: 'sırada', elle: 'elle seçildi' };
 
 async function galeriYukle() {
   if (!D.ayar.cikti) return;
@@ -457,7 +459,7 @@ function kartGuncelle(a, durum, resim) {
 async function resimYenile(yol, u, kart) {
   kart.classList.add('calisiyor');
   try {
-    const r = await motor('resim_yenile', { cikti: D.ayar.cikti, yol, ad: u.ad, arama: u.arama, metin: $('#metin').value, ek: $('#ek').value, klasorArama: $('#klasorArama').checked, yerelArsiv: D.ayar.yerelArsiv || '', resimKontrol: $('#resimKontrol').checked, saglayici: saglayici() });
+    const r = await motor('resim_yenile', { cikti: D.ayar.cikti, yol, ad: u.ad, arama: u.arama, metin: $('#metin').value, ek: $('#ek').value, klasorArama: $('#klasorArama').checked, yerelArsiv: D.ayar.yerelArsiv || '', resimKontrol: $('#resimKontrol').checked, saglayici: saglayici(), vtDosyalar: vtDosyalari() });
     kartGuncelle(kartAnahtar(yol, u.ad), r.durum === 'yok' ? D.galeri.get(kartAnahtar(yol, u.ad))?.durum || 'yok' : r.durum, r.resim);
   } catch { kart.classList.remove('calisiyor'); }
 }
@@ -487,32 +489,70 @@ for (const id of ['adet', 'ek', 'klasorArama', 'otomatikCikti', 'resimKontrol', 
 }
 
 // ------------------------------------------------------------------ veritabanındaki resimler
-// SQL yedeği (tbl_urun.urunresim), Satış yedeği (hızlı satış butonları) ve Pro (product-images) içindeki ürün resimleri
-// Belgeler\UrunResimIndirici\Veritabani_Resimleri'ne çıkarılır; adı birebir tutan üründe internetten önce kullanılır.
-async function vtResimDurum() {
-  try {
-    const r = await motor('db_resim_durum', {}, { sessiz: true });
-    $('#vt-resim-durum').textContent = r.toplam ? `${r.toplam} veritabanı resmi hazır` : '';
-  } catch { /* sessiz */ }
+// Müşterinin SQL yedeği, Satış yedeği ya da Pro veritabanında ürünün resmi varsa internette aramadan o kullanılır.
+// Öncelik: bu firma için elle eklenen dosyalar, sonra seçili çıktı türünün kaynak dosyası. Seçenek kapalıysa null.
+function vtDosyalari() {
+  if (!$('#vtResim').checked) return null;
+  const a = D.ayar;
+  const kaynak = a.ciktiModu === 'pro' ? a.proDb : a.ciktiModu === 'satis' ? a.satisSql : a.sql;
+  return [...new Set([...D.vtEk.map((x) => x.yol), kaynak].filter(Boolean))];
 }
+const elleKonanlar = () => [...D.galeri].filter(([, d]) => d.durum === 'elle').map(([a]) => a);
+function vtOku(vtDosyalar) {
+  return motor('db_resimleri', { vtDosyalar, metin: $('#metin').value, cikti: D.ayar.cikti || '', elle: elleKonanlar() }, { ad: 'Veritabanındaki resimler okunuyor' });
+}
+function vtEkGoster(mesaj) {
+  const n = D.vtEk.reduce((t, x) => t + x.adet, 0);
+  $('#vt-resim-durum').textContent = mesaj || (n ? `${D.vtEk.map((x) => x.yol.split(/[\\/]/).pop()).join(', ')}: ${n} ürün resmi` : '');
+  $('#btn-vt-kaldir').hidden = !D.vtEk.length;
+}
+$('#vtResim').addEventListener('change', () => { D.vtKarar = null; });
+$('#btn-vt-kaldir').onclick = () => { D.vtEk = []; D.vtKarar = null; vtEkGoster(); };
 $('#btn-vt-resim').onclick = async () => {
-  const dosyalar = await api.dosya.ac({
-    baslik: 'Resimleri alınacak SQL yedeği ya da Pro veritabanı', coklu: true,
-    ozellik: ['openFile', 'multiSelections'],
+  const secilen = await api.dosya.ac({
+    baslik: 'Resimleri alınacak SQL yedeği ya da Pro veritabanı', ozellik: ['openFile', 'multiSelections'],
     filtre: [{ name: 'SQL yedeği / Pro veritabanı', extensions: ['sql', 'db'] }, { name: 'Hepsi', extensions: ['*'] }],
   });
-  if (!dosyalar?.length) return;
+  if (!secilen?.length) return;
   try {
-    const r = await motor('db_resim_cikar', { dosyalar }, { ad: 'Veritabanı resimleri okunuyor' });
-    const kayit = r.dosyalar.reduce((t, x) => t + x.kaydedilen, 0);
-    log(`Veritabanından ${kayit} ürün resmi alındı (toplam ${r.toplam}). Resimleri indirirken adı tutan ürünlerde bunlar kullanılacak.`);
-    vtResimDurum();
-  } catch (e) { log('Veritabanı resimleri alınamadı: ' + e.message); }
+    const r = await vtOku(secilen);
+    const dolu = r.dosyalar.filter((x) => x.adet > 0);
+    const eksik = r.dosyalar.reduce((t, x) => t + x.dosyasiYok, 0);
+    if (!dolu.length) {
+      vtEkGoster(eksik ? 'Resim dosyaları bulunamadı: product-images klasörünü .db dosyasının yanına kopyala.' : 'Seçilen dosyada ürün resmi bulunamadı.');
+      return;
+    }
+    const yeni = new Set(dolu.map((x) => x.yol));
+    D.vtEk = [...dolu.map((x) => ({ yol: x.yol, adet: x.adet })), ...D.vtEk.filter((x) => !yeni.has(x.yol))];
+    D.vtKarar = null;
+    if (!$('#vtResim').checked) { $('#vtResim').checked = true; ayarKaydet({ vtResim: true }); }
+    vtEkGoster();
+    log(`Veritabanından ${dolu.reduce((t, x) => t + x.adet, 0)} ürün resmi okundu` + (D.kategoriler.length ? `, listendeki ${r.eslesen} ürünle eşleşiyor.` : '.') + ' "Resimleri indir" deyince kullanılacak.');
+  } catch { /* hata günlüğe yazıldı */ }
 };
-vtResimDurum();
+// İndirmeden önce: veritabanında resmi olup kütüphanede de başka resmi olan ürünlerde hangisi kullanılacak? (Bir kez sorulur.)
+// Dönen: motora gidecek alanlar; null → kullanıcı vazgeçti.
+async function vtHazirla() {
+  const vtDosyalar = vtDosyalari();
+  if (!vtDosyalar?.length) return { vtDosyalar };
+  let r;
+  try { r = await vtOku(vtDosyalar); } catch (e) { if (e.kod === 'iptal') return null; return {}; }
+  if (!r.cakisan || $('#yenile').checked) return { vtDosyalar };
+  if (D.vtKarar?.kimlik !== r.kimlik) {
+    const c = await sor(`Seçili veritabanında, listendeki ${r.eslesen} ürünün kendi resmi var.\n\n`
+      + (r.cakisan > 0 ? `Bunların ${r.cakisan} tanesinin kütüphanede de başka bir resmi var (${r.ornek.join(', ')}${r.cakisan > r.ornek.length ? '…' : ''}). Bu ürünlerde hangisi kullanılsın?`
+        : 'Kütüphanede zaten resmi olan ürünlerde hangisi kullanılsın?'),
+    [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'kutuphane', yazi: 'Kütüphanedekiler kalsın' }, { deger: 'vt', yazi: 'Veritabanındakiler', birincil: true }]);
+    if (c !== 'vt' && c !== 'kutuphane') return null;
+    D.vtKarar = { kimlik: r.kimlik, ustune: c === 'vt' };
+  }
+  return { vtDosyalar, vtUstune: D.vtKarar.ustune, elle: elleKonanlar() };
+}
 
 $('#btn-indir').onclick = async () => {
   if (!D.kategoriler.length) { log('Önce ürün listesini hazırla.'); adimaGit('liste'); return; }
+  const vt = await vtHazirla();
+  if (!vt) return;
   if (D.basliksiz) log('Liste kategorisiz; önce kategorilere ayrılacak.');
   $('#ilerleme').hidden = false;
   $('#ilerleme-cubuk').style.width = '0%';
@@ -524,9 +564,8 @@ $('#btn-indir').onclick = async () => {
     const r = await motor('indir', {
       metin: $('#metin').value, cikti: D.ayar.cikti, adet: +$('#adet').value || 1, ek: $('#ek').value,
       klasorArama: $('#klasorArama').checked, yenile: $('#yenile').checked, kirpmalar: D.kirpmalar, saglayici: saglayici(), yerelArsiv: D.ayar.yerelArsiv || '', resimKontrol: $('#resimKontrol').checked,
-      vtDosyalar: $('#vtResim').checked ? [D.ayar.sql, D.ayar.satisSql, D.ayar.proDb].filter(Boolean) : [],
+      ...vt,
     }, { ad: 'Resimler indiriliyor' });
-    vtResimDurum();
     $('#metin').value = r.metin;
     $('#yenile').checked = false;
     await listeyiYenile();
@@ -915,7 +954,7 @@ api.motor.olay((o) => {
 
 // ------------------------------------------------------------------ temizlik
 const T = { ogeler: [] };
-const temizlikTur = { sql: 'SQL çıktısı', pro_db: 'Pro veritabanı kopyası', pro_resimler: 'Pro resim klasörü', excel: 'Excel', liste: 'Liste (.txt)', zip: 'Zip', dosya: 'Dosya', gecici_pdf: 'Geçici PDF sayfaları', gecici_zip: 'Açılmış zip (geçici)' };
+const temizlikTur = { sql: 'SQL çıktısı', pro_db: 'Pro veritabanı kopyası', pro_resimler: 'Pro resim klasörü', excel: 'Excel', liste: 'Liste (.txt)', zip: 'Zip', dosya: 'Dosya', gecici_pdf: 'Geçici PDF sayfaları', gecici_zip: 'Açılmış zip (geçici)', gecici_db: 'Geçici veritabanı kopyası' };
 const boyutYazi = (b) => b >= 1 << 30 ? (b / (1 << 30)).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' GB'
   : b >= 1 << 20 ? (b / (1 << 20)).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' MB'
   : b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B';
@@ -1150,6 +1189,7 @@ async function yeniFirma(git = 'kaynak') {
     [{ deger: 'iptal', yazi: 'Vazgeç' }, { deger: 'evet', yazi: 'Temizle', birincil: true }]) !== 'evet') return false;
   $('#firma').value = ''; $('#liste').value = ''; $('#metin').value = '';
   D.dosyalar = []; D.kirpmalar = {}; D.galeri.clear(); D.ciktiOk = false;
+  D.vtEk = []; D.vtKarar = null; vtEkGoster();
   $('#hazirKlasor').value = '';
   $('#sonuc').className = 'sonuc';
   $('#sonuc').innerHTML = '<p class="bos">Çıktı, teslim klasörüne kaydedilir.</p>';

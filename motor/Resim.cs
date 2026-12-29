@@ -33,6 +33,18 @@ public static class Resim
         catch { return null; }
     }
 
+    /// <summary>Resmin eni ve boyu; pikseller çözülmez, yalnızca başlık okunur. Resim değilse null.</summary>
+    public static (int en, int boy)? Boyutlar(byte[] veri)
+    {
+        try
+        {
+            using var kod = SKCodec.Create(new MemoryStream(veri));
+            if (kod == null) return null;
+            return (kod.Info.Width, kod.Info.Height);
+        }
+        catch { return null; }
+    }
+
     static SKBitmap Dondur(SKBitmap bmp, SKEncodedOrigin yon)
     {
         if (yon == SKEncodedOrigin.TopLeft || yon == SKEncodedOrigin.Default) return bmp;
@@ -68,6 +80,26 @@ public static class Resim
         c.Clear(SKColors.White);
         Ciz(c, img, SKRect.Create((Boyut - w) / 2, (Boyut - h) / 2, w, h));
         return tuval;
+    }
+
+    /// <summary>
+    /// <see cref="Kare"/> dikdörtgen resmi beyaz şeritlerle kareye tamamlar. Resim başka bir orana sığdırılırken (Satış
+    /// butonu 217×123) şeritler atılmazsa gereksiz küçülür. Yalnızca bir eksende karşılıklı beyaz şerit varken (resim
+    /// öteki eksende kenara dayanıyorken) asıl resmin alanı döner; beyaz zeminli ürün fotoğrafına dokunulmaz.
+    /// </summary>
+    public static SKRectI SeritsizAlan(SKBitmap img)
+    {
+        var p = img.Pixels;
+        int en = img.Width, boy = img.Height;
+        bool Beyaz(int x, int y) { var c = p[y * en + x]; return c.Red >= 245 && c.Green >= 245 && c.Blue >= 245; }
+        bool SatirBeyaz(int y) { for (int x = 0; x < en; x++) if (!Beyaz(x, y)) return false; return true; }
+        bool SutunBeyaz(int x) { for (int y = 0; y < boy; y++) if (!Beyaz(x, y)) return false; return true; }
+        int dikey = 0, yatay = 0;
+        while (dikey < boy * 2 / 5 && SatirBeyaz(dikey) && SatirBeyaz(boy - 1 - dikey)) dikey++;
+        while (yatay < en * 2 / 5 && SutunBeyaz(yatay) && SutunBeyaz(en - 1 - yatay)) yatay++;
+        if (dikey >= 8 && yatay <= 2) return new SKRectI(0, dikey, en, boy - dikey);
+        if (yatay >= 8 && dikey <= 2) return new SKRectI(yatay, 0, en - yatay, boy);
+        return new SKRectI(0, 0, en, boy);
     }
 
     public static byte[] Jpeg(SKBitmap bmp, int kalite)

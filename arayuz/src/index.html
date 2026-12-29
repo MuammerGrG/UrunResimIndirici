@@ -141,9 +141,10 @@
           <label class="kutu"><input type="checkbox" id="yenile"> Var olanları yeniden indir</label>
           <label class="kutu" title="Her ürün için birkaç aday resim indirilir, yapay zekâ ürünü gösterenini seçer. Biraz yavaşlatır."><input type="checkbox" id="resimKontrol"> Resimleri yapay zekâyla kontrol et</label>
           <label class="kutu"><input type="checkbox" id="otomatikCikti"> Bitince POS çıktısını da oluştur</label>
-          <label class="kutu" title="Seçili SQL yedeği, Satış yedeği ya da Pro veritabanında ürün resmi varsa, adı tutan ürünlerde internetten önce o resim kullanılır."><input type="checkbox" id="vtResim"> Veritabanındaki resimleri kullan</label>
-          <button type="button" class="hafif" id="btn-vt-resim" title="Başka bir SQL yedeğinden ya da Pro veritabanından ürün resimlerini al">Veritabanından resim al…</button>
-          <span class="ipucu" id="vt-resim-durum"></span>
+          <label class="kutu" title="POS çıktısı için seçtiğin SQL yedeği, Satış yedeği ya da Pro veritabanında ürünün resmi varsa internette aramadan o kullanılır."><input type="checkbox" id="vtResim"> Veritabanındaki resimleri kullan</label>
+          <button type="button" class="hafif" id="btn-vt-resim" title="Müşterinin başka bir SQL yedeği ya da Pro veritabanı varsa resimleri oradan al">Veritabanından resim al…</button>
+          <span class="ipucu" id="vt-resim-durum" role="status"></span>
+          <button type="button" class="hafif" id="btn-vt-kaldir" title="Eklenen veritabanını bu firmada kullanma" hidden>Kaldır</button>
         </div>
         <div class="ilerleme" id="ilerleme" hidden><div class="cubuk"><i id="ilerleme-cubuk"></i></div><span id="ilerleme-yazi"></span></div>
         <div class="galeri" id="galeri"></div>

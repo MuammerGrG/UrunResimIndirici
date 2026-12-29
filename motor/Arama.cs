@@ -426,16 +426,53 @@ public static class Arama
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
     }
 
-    public enum Durum { Var, Indi, Yedek, Yok, Brosur, Yerel }
+    public enum Durum { Var, Indi, Yedek, Yok, Brosur, Yerel, Vt }
     public const string YedekIsareti = "#yedek";
+
+    public enum VtSonuc { Yok, Kondu, ZatenVar }
+
+    /// <summary>
+    /// Müşterinin seçili veritabanında (SQL yedeği / Satış / Pro) ürünün kendi resmi varsa kütüphaneye koyar.
+    ///  - ürünün resmi yoksa (ya da adı yazılı yedek kartsa) her boyda kullanılır;
+    ///  - resmi varsa yalnızca kullanıcı "veritabanındakiler" dediyse (ustune) ya da yeniden indirmede, küçük (200 px altı)
+    ///    değilse yerine geçer;
+    ///  - bu ürüne daha önce konduysa tekrar konmaz: sonradan "Farklı resim" / "Dosya seç" ile değiştirilen resim korunur.
+    /// </summary>
+    public static VtSonuc VtDene(string ad, string klasor, List<string> kullanilan, bool yenile, DbResim.Secim vt, bool ustune, Action<string> log)
+    {
+        if (vt?.Bul(ad) is not { } r) return VtSonuc.Yok;
+        bool resimVar = MevcutResimler(klasor, ad).Count > 0 && !kullanilan.Contains(YedekIsareti);
+        bool kullanildi = kullanilan.Contains(r.Isaret);
+        if (kullanildi && yenile) return VtSonuc.Yok;                     // "Farklı resim": aynısını verme
+        if (kullanildi && resimVar) return VtSonuc.ZatenVar;
+        if (resimVar && (r.Kucuk || !(yenile || ustune))) return VtSonuc.Yok;
+        return VtKoy(r, ad, klasor, kullanilan, log, "veritabanındaki resim") ? VtSonuc.Kondu : VtSonuc.Yok;
+    }
+
+    static bool VtKoy(DbResim.Kayit r, string ad, string klasor, List<string> kullanilan, Action<string> log, string kaynak)
+    {
+        try { if (!Resim.KareJpegKaydet(File.ReadAllBytes(r.Yol), Path.Combine(klasor, $"{ad}.jpg"), kucukDeOlur: true)) return false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log($"   {ad}: veritabanındaki resim konamadı ({e.Message})"); return false; }
+        kullanilan.Remove(YedekIsareti);
+        if (!kullanilan.Contains(r.Isaret)) kullanilan.Add(r.Isaret);
+        log($"  ✓ {ad} ({kaynak}{(r.Kucuk ? $", küçük: {r.En}×{r.Boy}" : "")})");
+        return true;
+    }
 
     /// <summary>Bir ürünün resmini indirir. kullanilan: daha önce indirilmiş adresler (tekrar gelmesin).</summary>
     public static async Task<(Durum durum, int sayi)> UrunIndir(string ad, string sorgu, string klasor, int adet, Action<string> log,
         List<string> kullanilan, bool yenile, CancellationToken t, string yerelArsiv = null, string kategoriYolu = null,
-        Func<List<string>, Task<int>> dogrula = null, bool yemek = true)
+        Func<List<string>, Task<int>> dogrula = null, bool yemek = true, DbResim.Secim vt = null, bool vtUstune = false)
     {
         kullanilan ??= new();
         Directory.CreateDirectory(klasor);
+        var vtSonuc = VtDene(ad, klasor, kullanilan, yenile, vt, vtUstune, log);
+        if (vtSonuc == VtSonuc.Kondu) return (Durum.Vt, 1);
+        if (vtSonuc == VtSonuc.ZatenVar)
+        {
+            log($"  ✓ {ad} (zaten var, atlandı)");
+            return (Durum.Var, 1);
+        }
         var mevcut = MevcutResimler(klasor, ad);
         // Önceki çalıştırmada adı yazılı yedek kart konduysa yeniden aranır
         bool yedekVardi = kullanilan.Remove(YedekIsareti);
@@ -455,23 +492,6 @@ public static class Arama
             }
             catch (Exception) { return false; }
         }
-        // Müşterinin kendi veritabanından (SQL yedeği / Pro) çıkarılmış, adı birebir tutan resim her şeyden önce gelir
-        if (!yenile)
-        {
-            string vt = null;
-            try { vt = DbResim.Bul(ad, kategoriYolu); } catch { }
-            if (vt != null)
-                try
-                {
-                    if (Resim.KareJpegKaydet(File.ReadAllBytes(vt), Path.Combine(klasor, $"{ad}.jpg"), kucukDeOlur: true))
-                    {
-                        kullanilan.Add("vt:" + vt);
-                        log($"  ✓ {ad} (veritabanındaki resim)");
-                        return (Durum.Yerel, 1);
-                    }
-                }
-                catch { }
-        }
         Yerel.Eslesme yerel = null;
         if (!string.IsNullOrWhiteSpace(yerelArsiv))
         {
@@ -480,6 +500,9 @@ public static class Arama
             // Adı birebir tutan kendi resmin internetten önce gelir
             if (yerel != null && yerel.Birebir && !yenile && YereldenKoy(yerel)) return (Durum.Yerel, 1);
         }
+        // Ürünün hiç resmi yoksa: daha önce okunmuş başka veritabanlarında adı tutan resim (internetten önce)
+        if (!yenile && (mevcut.Count == 0 || yedekVardi) && vt?.ArsivBul(ad) is { } onceki
+            && VtKoy(onceki, ad, klasor, kullanilan, log, "daha önce okunan bir veritabanından")) return (Durum.Vt, 1);
         // Yenilemede eski resim yeni gelene kadar korunur; bulunamazsa yerinde kalır.
         int kaydedilen = 0;
         log($"  … {ad}  [arama: {sorgu}]");
@@ -578,16 +601,16 @@ public static class Arama
     public static async Task<List<string>> HepsiniIndir(List<Kategori> kategoriler, string cikti, int adet, string ek,
         Action<string> log, Action<string, Urun, Durum, string> olay, bool klasorArama, bool yenile,
         Dictionary<string, Kirpma> kirpmalar, CancellationToken t, string surum, string yerelArsiv = null,
-        Func<Kategori, Urun, List<string>, Task<int>> dogrula = null)
+        Func<Kategori, Urun, List<string>, Task<int>> dogrula = null, DbResim.Secim vt = null, Func<Kategori, Urun, bool> vtUstune = null)
     {
         return await HepsiniIndir(kategoriler, cikti, adet, ek, log, olay, klasorArama, yenile, kirpmalar, t, surum, yerelArsiv, dogrula,
-            Metin.YemekListesiMi(kategoriler));
+            Metin.YemekListesiMi(kategoriler), vt, vtUstune);
     }
 
     public static async Task<List<string>> HepsiniIndir(List<Kategori> kategoriler, string cikti, int adet, string ek,
         Action<string> log, Action<string, Urun, Durum, string> olay, bool klasorArama, bool yenile,
         Dictionary<string, Kirpma> kirpmalar, CancellationToken t, string surum, string yerelArsiv,
-        Func<Kategori, Urun, List<string>, Task<int>> dogrula, bool yemek)
+        Func<Kategori, Urun, List<string>, Task<int>> dogrula, bool yemek, DbResim.Secim vt = null, Func<Kategori, Urun, bool> vtUstune = null)
     {
         int toplam = kategoriler.Sum(k => k.Urunler.Count);
         Directory.CreateDirectory(cikti);
@@ -603,8 +626,20 @@ public static class Arama
             {
                 t.ThrowIfCancellationRequested();
                 var hedef = Path.Combine(klasor, $"{u.Ad}.jpg");
+                var anahtar = $"{k.Yol.Replace('/', Path.DirectorySeparatorChar)}/{u.Ad}";
+                if (!kayit.TryGetValue(anahtar, out var liste)) kayit[anahtar] = liste = new();
+                bool ustune = vtUstune?.Invoke(k, u) ?? false;
                 if (kirpmalar != null && kirpmalar.TryGetValue(Metin.Norm(u.Ad), out var kp))
                 {
+                    // Müşterinin veritabanındaki düzgün boyutlu ürün fotoğrafı, broşürden kesilenden önce gelir
+                    var v = vt?.Bul(u.Ad) is { Kucuk: false } ? VtDene(u.Ad, klasor, liste, yenile, vt, ustune, log) : VtSonuc.Yok;
+                    if (v != VtSonuc.Yok)
+                    {
+                        if (v == VtSonuc.ZatenVar) log($"  ✓ {u.Ad} (zaten var, atlandı)");
+                        KullanilanYaz(cikti, kayit);
+                        olay(k.Yol, u, v == VtSonuc.Kondu ? Durum.Vt : Durum.Var, Sql.ResimBul(klasor, u.Ad));
+                        continue;
+                    }
                     try
                     {
                         if (Resim.BrosurdenKes(kp.Dosya, kp.Kutu, hedef))
@@ -617,14 +652,12 @@ public static class Arama
                     catch (Exception e) { log($"  {u.Ad}: broşürden kesilemedi ({e.GetType().Name}), internette aranıyor"); }
                 }
                 var sorgu = Sorgu(u.Ad, u.Arama, k.Yol, ek, klasorArama);
-                var anahtar = $"{k.Yol.Replace('/', Path.DirectorySeparatorChar)}/{u.Ad}";
-                if (!kayit.TryGetValue(anahtar, out var liste)) kayit[anahtar] = liste = new();
                 var (durum, sayi) = await UrunIndir(u.Ad, sorgu, klasor, adet, log, liste, yenile, t, yerelArsiv, k.Yol,
-                    dogrula == null ? null : d => dogrula(k, u, d), yemek);
+                    dogrula == null ? null : d => dogrula(k, u, d), yemek, vt, ustune);
                 if (sayi <= 0) basarisiz.Add($"{k.Yol.Replace("/", " / ")} / {u.Ad}");
                 KullanilanYaz(cikti, kayit);
                 olay(k.Yol, u, durum, Sql.ResimBul(klasor, u.Ad));
-                if (durum is not (Durum.Var or Durum.Yerel)) await Task.Delay(1500, t);
+                if (durum is not (Durum.Var or Durum.Yerel or Durum.Vt)) await Task.Delay(1500, t);
             }
             log("");
         }

@@ -30,14 +30,16 @@ public static class Satis
         if (string.IsNullOrEmpty(yol) || !File.Exists(yol)) return "NULL";
         using var img = Resim.Coz(File.ReadAllBytes(yol));
         if (img == null) return "NULL";
-        double oran = Math.Min((double)ButonGenislik / img.Width, (double)ButonYukseklik / img.Height);
-        int w = Math.Max(1, (int)Math.Round(img.Width * oran)), h = Math.Max(1, (int)Math.Round(img.Height * oran));
+        var alan = Resim.SeritsizAlan(img);
+        double oran = Math.Min((double)ButonGenislik / alan.Width, (double)ButonYukseklik / alan.Height);
+        int w = Math.Max(1, (int)Math.Round(alan.Width * oran)), h = Math.Max(1, (int)Math.Round(alan.Height * oran));
         using var tuval = new SKBitmap(ButonGenislik, ButonYukseklik);
         using (var c = new SKCanvas(tuval))
         {
             c.Clear(SKColors.White);
             using var p = new SKPaint { FilterQuality = SKFilterQuality.High, IsAntialias = true };
-            c.DrawBitmap(img, SKRect.Create((ButonGenislik - w) / 2, (ButonYukseklik - h) / 2, w, h), p);
+            c.DrawBitmap(img, SKRect.Create(alan.Left, alan.Top, alan.Width, alan.Height),
+                SKRect.Create((ButonGenislik - w) / 2, (ButonYukseklik - h) / 2, w, h), p);
         }
         var b64 = Convert.ToBase64String(Resim.Jpeg(tuval, 85));
         return "X'" + Convert.ToHexString(Encoding.ASCII.GetBytes(b64)) + "'";

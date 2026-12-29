@@ -1,220 +1,350 @@
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace UrunMotor;
 
 /// <summary>
-/// Müşterinin mevcut veritabanındaki ürün resimlerini çıkarır ve ürün resmi bulmada ilk sırada kullanır.
-/// Desteklenen üç biçim:
-///   1) POS SQL yedeği (MySQL dump): tbl_urun.urunresim, tbl_urunkategori.kategoriresim — ham JPEG/PNG (X'..' / 0x..)
-///   2) Satış SQL yedeği: tbl_hizlikategoriurun.hizliurunresim — JPEG'in base64 metni (X'2F396A2F…' = "/9j/…")
-///   3) Pro SQLite (siparismatik.db): products/categories.image — resim dosyasının yolu (product-images klasörü)
-/// Genel kural: ad sütunu + blob/resim sütunu olan her tablodan "ad → resim" çifti alınır.
-/// Çıkan resimler Belgeler\UrunResimIndirici\Veritabani_Resimleri\&lt;Ad&gt;.jpg olarak saklanır (yalnızca ürün adı ve
-/// resmi; müşteri, sipariş vb. kişisel veriler okunmaz/yazılmaz). Canlı Pro veritabanı açılmaz: geçici kopyası okunur.
+/// Müşterinin kendi veritabanındaki ürün resimleri. Üç veritabanı da okunur:
+///   1) POS SQL yedeği: tbl_urun.urunresim, ham JPEG/PNG (X'FFD8…', 0xFFD8… ya da _binary '…')
+///   2) Satış SQL yedeği: tbl_hizlikategoriurun.hizliurunresim, JPEG'in base64 metni (X'2F396A…' = "/9j/…")
+///   3) Pro (SQLite): products.image yalnızca dosya yoludur; dosyalar .db'nin yanındaki product-images klasöründedir
+/// Yalnızca ürün tabloları okunur (izin listesi): müşteri, sipariş, personel ve ayar tablolarına bakılmaz.
+/// Canlı Pro veritabanı açılmaz; geçici kopyası okunur ve silinir.
+/// Resimler <see cref="Klasor"/> altında, her kaynak dosya için ayrı klasörde (vt_…) olduğu gibi saklanır. Klasör
+/// adında ve indekste dosya ya da dükkân adı geçmez.
 /// </summary>
 public static class DbResim
 {
-    public static string Klasor =
+    public static string Klasor { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "UrunResimIndirici", "Veritabani_Resimleri");
 
-    public sealed record Sonuc(string Dosya, string Bicim, int Bulunan, int Kaydedilen, int Atlanan);
+    const string IndeksDosyasi = "indeks.json";
+    const int IndeksSurumu = 1, AzamiKaynak = 60, KucukSinir = 200;
+    const RegexOptions CI = RegexOptions.CultureInvariant, CII = CI | RegexOptions.IgnoreCase;
+    static readonly object Kilit = new();
 
-    // Kişisel veri tutan tablolar hiç okunmaz
-    static readonly Regex KisiselTablo = new(@"musteri|member|adres|siparis|order|payment|odeme|eleman|user|personel|ayar|setting|firma|sms|vardiya|shift",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    static readonly Regex AdSutunu = new(@"^(?:\w*urun_?ad[ıi]?|\w*kategori_?ad[ıi]?|ad[ıi]?|isim|name|urun_?isim)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    static readonly Regex ResimSutunu = new(@"resim|image|foto|picture|gorsel", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    static readonly Regex Insert = new(@"^INSERT\s+INTO\s+`?(\w+)`?\s*(?:\(([^)]*)\))?\s*VALUES\s*(.*?);?\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
-
-    /// <summary>Bir dosyadan (SQL yedeği ya da Pro .db) ad→resim çiftleri.</summary>
-    public static List<(string ad, byte[] resim)> Oku(string yol, out string bicim, Action<string> log = null)
+    /// <summary>Bir ürünün veritabanındaki resmi. Ozet: resmin içerik özeti.</summary>
+    public sealed record Kayit(string Ad, string Yol, int En, int Boy, string Ozet)
     {
-        if (!File.Exists(yol)) throw new HataMesaji("Dosya bulunamadı: " + yol);
-        var bas = new byte[16];
-        using (var f = new FileStream(yol, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) f.ReadExactly(bas, 0, Math.Min(16, (int)Math.Min(16, f.Length)));
-        if (Encoding.ASCII.GetString(bas).StartsWith("SQLite format 3", StringComparison.Ordinal))
-        {
-            bicim = "Pro (SQLite)";
-            return SqliteOku(yol, log);
-        }
-        bicim = "SQL yedeği";
-        var (dump, _) = Sql.DumpOku(yol);
-        if (dump.Contains("tbl_hizlikategoriurun", StringComparison.OrdinalIgnoreCase)) bicim = "Satış SQL yedeği";
-        return DumpCoz(dump, log);
+        /// <summary>.kullanilan_resimler.json'a yazılan işaret. İçeriğe bağlıdır: aynı adlı ürünün başka müşterideki
+        /// resmi "daha önce kullanıldı" sayılmaz.</summary>
+        public string Isaret => "vt:" + Ozet;
+        /// <summary>200 px altı (ör. Satış butonu 217×123): kütüphanedeki hazır resmin yerine geçirilmez.</summary>
+        public bool Kucuk => Math.Min(En, Boy) < KucukSinir;
     }
 
-    // ---------------------------------------------------------------- MySQL dump
-    public static List<(string ad, byte[] resim)> DumpCoz(string dump, Action<string> log = null)
+    public sealed record UrunResmi(string Ad, byte[] Veri, int En, int Boy);
+
+    public sealed class Okunan
     {
-        var sonuc = new List<(string, byte[])>();
-        var sutunOnbellek = new Dictionary<string, List<Sutun>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var satir in dump.Split('\n'))
+        public string Bicim;
+        public readonly List<UrunResmi> Resimler = new();
+        /// <summary>Pro: veritabanında resim yolu olup dosyası bulunamayan ürün sayısı.</summary>
+        public int DosyasiYok;
+    }
+
+    // ------------------------------------------------------------------ okuma
+    /// <summary>SQL yedeği ya da Pro veritabanındaki ürün resimleri. Firma arşivindeki şifreli kopya da olabilir.</summary>
+    public static Okunan Oku(string yol, CancellationToken t = default)
+    {
+        using var kaynak = Arsiv.Hazirla(yol);
+        if (!File.Exists(kaynak.Yol)) throw new HataMesaji("Dosya bulunamadı: " + yol);
+        if (SqliteMi(kaynak.Yol)) return ProOku(kaynak.Yol, Path.GetDirectoryName(Path.GetFullPath(yol)), t);
+        return DumpCoz(Sql.DumpOku(kaynak.Yol).metin, t);
+    }
+
+    static bool SqliteMi(string yol)
+    {
+        using var f = new FileStream(yol, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var b = new byte[15];
+        return f.ReadAtLeast(b, b.Length, throwOnEndOfStream: false) == b.Length && Encoding.ASCII.GetString(b) == "SQLite format 3";
+    }
+
+    static readonly Regex UrunTablosu = new("urun|ürün|product", CII);
+    static readonly Regex KisiselTablo = new("musteri|member|customer|adres|siparis|order|odeme|payment|eleman|personel|user|ayar|setting|firma|sms|vardiya|shift", CII);
+    static bool UrunTablosuMu(string tablo) => UrunTablosu.IsMatch(tablo) && !KisiselTablo.IsMatch(tablo);
+
+    // urunad, urun_adi, hizliurunad, name … (urunkategoriad, urunad_ing değil)
+    static readonly Regex AdSutunu = new(@"^(?:\w*urun_?(?:ad[ıi]?|isi?m[ıi]?)|(?:product_?)?name|ad[ıi]?|isim)$", CII);
+    static readonly Regex ResimSutunu = new("resim|image|foto|gorsel|picture", CII);
+
+    static (int ad, int resim) SutunSec(IReadOnlyList<(string ad, string tip)> s)
+    {
+        static bool Yazi(string t) => t.Length == 0 || t.Contains("char") || t.Contains("text");
+        static bool Ikili(string t) => t.Contains("blob") || t.Contains("binary");
+        int ad = -1, resim = -1;
+        for (int i = 0; i < s.Count; i++)
         {
-            var bs = satir.TrimStart();
-            if (!bs.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase)) continue;
-            var m = Insert.Match(bs);
-            if (!m.Success) continue;
+            if (ad < 0 && AdSutunu.IsMatch(s[i].ad) && Yazi(s[i].tip)) ad = i;
+            if (!ResimSutunu.IsMatch(s[i].ad)) continue;
+            // blob, metin sütununa (resim adresi olabilir) yeğlenir
+            if (resim < 0 || (Ikili(s[i].tip) && !Ikili(s[resim].tip))) resim = i;
+        }
+        return (ad, resim);
+    }
+
+    // ------------------------------------------------------------------ MySQL yedeği
+    static readonly Regex InsertBasi = new(
+        @"\GINSERT\s+(?:IGNORE\s+)?INTO\s+(?:[`""]?\w+[`""]?\.)?[`""]?(\w+)[`""]?\s*(?:\(([^)]*)\)\s*)?VALUES\s*", CII);
+
+    /// <summary>MySQL-Front, mysqldump, HeidiSQL, phpMyAdmin yedekleri (tek ya da çok satırlı INSERT).</summary>
+    public static Okunan DumpCoz(string dump, CancellationToken t = default)
+    {
+        var sonuc = new Okunan { Bicim = "SQL yedeği" };
+        var tablolar = new Dictionary<string, List<Sutun>>(StringComparer.OrdinalIgnoreCase);
+        int i = 0;
+        while ((i = dump.IndexOf("INSERT", i, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            t.ThrowIfCancellationRequested();
+            var m = IfadeBasiMi(dump, i) ? InsertBasi.Match(dump, i) : Match.Empty;
+            if (!m.Success) { i += 6; continue; }
+            i = m.Index + m.Length;
             var tablo = m.Groups[1].Value;
-            if (KisiselTablo.IsMatch(tablo)) continue;
-            if (!sutunOnbellek.TryGetValue(tablo, out var sutunlar))
+            int adI = -1, resimI = -1;
+            if (UrunTablosuMu(tablo))
             {
-                try { sutunlar = Sql.SutunlariBul(dump, tablo); } catch (HataMesaji) { sutunlar = new(); }
-                sutunOnbellek[tablo] = sutunlar;
+                if (!tablolar.TryGetValue(tablo, out var s))
+                {
+                    try { s = Sql.SutunlariBul(dump, tablo); } catch (HataMesaji) { s = new(); }
+                    tablolar[tablo] = s;
+                }
+                var adlar = m.Groups[2].Success
+                    ? m.Groups[2].Value.Split(',').Select(x => x.Trim(' ', '\t', '\r', '\n', '`', '"')).ToList()
+                    : s.Select(x => x.Ad).ToList();
+                (adI, resimI) = SutunSec(adlar.Select(a =>
+                    (a, s.FirstOrDefault(x => x.Ad.Equals(a, StringComparison.OrdinalIgnoreCase))?.Tip ?? "")).ToList());
             }
-            var adlar = m.Groups[2].Success && m.Groups[2].Value.Trim().Length > 0
-                ? m.Groups[2].Value.Split(',').Select(x => x.Trim().Trim('`')).ToList()
-                : sutunlar.Select(x => x.Ad).ToList();
-            int adI = SutunSec(adlar, sutunlar, ad: true), resimI = SutunSec(adlar, sutunlar, ad: false);
-            if (adI < 0 || resimI < 0) continue;
-            foreach (var demet in Sql.DemetleriAyir(m.Groups[3].Value))
+            if (adI < 0 || resimI < 0) { i = DemetleriOku(dump, i, null); continue; }
+            if (tablo.Contains("hizli", StringComparison.OrdinalIgnoreCase)) sonuc.Bicim = "Satış SQL yedeği";
+            i = DemetleriOku(dump, i, alan =>
             {
-                var alanlar = Sql.AlanlariAyir(demet);
-                if (alanlar.Count <= Math.Max(adI, resimI)) continue;
-                var ad = MetinDeger(alanlar[adI]);
-                var resim = ResimBaytlari(IkiliDeger(alanlar[resimI]));
-                if (!string.IsNullOrWhiteSpace(ad) && resim != null) sonuc.Add((ad.Trim(), resim));
-            }
+                if (alan.Count <= Math.Max(adI, resimI)) return;
+                var ad = MetinDeger(dump[alan[adI].bas..alan[adI].son]);
+                if (string.IsNullOrWhiteSpace(ad)) return;
+                if (ResimCoz(IkiliDeger(dump[alan[resimI].bas..alan[resimI].son])) is { } r)
+                    sonuc.Resimler.Add(new UrunResmi(ad.Trim(), r.veri, r.en, r.boy));
+            });
         }
         return sonuc;
     }
 
-    static int SutunSec(List<string> adlar, List<Sutun> sutunlar, bool ad)
+    /// <summary>"INSERT" bir SQL ifadesinin başında mı? (Metin değerinin içinde geçen "insert" değil.)</summary>
+    static bool IfadeBasiMi(string s, int i)
     {
-        string Tip(string a) => sutunlar?.FirstOrDefault(s => s.Ad.Equals(a, StringComparison.OrdinalIgnoreCase))?.Tip ?? "";
-        // Ad: "kategori" geçmeyen ad sütunu önce (tbl_urun'da urunkategoriad değil urunad)
-        foreach (var kategoriliOlur in new[] { false, true })
-            for (int i = 0; i < adlar.Count; i++)
+        while (--i >= 0 && (s[i] == ' ' || s[i] == '\t')) { }
+        return i < 0 || s[i] is '\n' or '\r' or ';' or '\uFEFF';
+    }
+
+    /// <summary>VALUES'tan sonrasını ifadenin sonuna (;) kadar okur; her demet için alanların [bas, son) aralıklarını verir.</summary>
+    static int DemetleriOku(string s, int i, Action<List<(int bas, int son)>> demet)
+    {
+        var alanlar = new List<(int, int)>();
+        int derinlik = 0, bas = i;
+        bool tirnak = false;
+        for (; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (tirnak)
             {
-                var a = adlar[i]; var t = Tip(a);
-                if (ad)
-                {
-                    if (AdSutunu.IsMatch(a) && !ResimSutunu.IsMatch(a) && (kategoriliOlur || !a.Contains("kategori", StringComparison.OrdinalIgnoreCase))
-                        && (t.Length == 0 || t.Contains("char") || t.Contains("text"))) return i;
-                }
-                else if (ResimSutunu.IsMatch(a) && (t.Length == 0 || t.Contains("blob") || t.Contains("binary") || t.Contains("text"))) return i;
+                if (c == '\\') i++;
+                else if (c == '\'') tirnak = false;          // '' (ikilenmiş tırnak) kapanıp hemen yeniden açılır
+                continue;
             }
-        // ad sütunu bulunamadıysa "…ad" ile biten ilk metin sütunu (ör. hizliurunad)
-        if (ad)
-            for (int i = 0; i < adlar.Count; i++)
-                if (Regex.IsMatch(adlar[i], @"ad[ıi]?$|name$", RegexOptions.IgnoreCase) && !ResimSutunu.IsMatch(adlar[i])
-                    && !Regex.IsMatch(adlar[i], @"kategoriad$", RegexOptions.IgnoreCase)) return i;
-        return -1;
+            switch (c)
+            {
+                case '\'': tirnak = true; break;
+                case '(':
+                    if (derinlik++ == 0) { alanlar = new(); bas = i + 1; }
+                    break;
+                case ',':
+                    if (derinlik == 1) { alanlar.Add((bas, i)); bas = i + 1; }
+                    break;
+                case ')':
+                    if (derinlik > 0 && --derinlik == 0) { alanlar.Add((bas, i)); demet?.Invoke(alanlar); }
+                    break;
+                case ';':
+                    if (derinlik == 0) return i + 1;
+                    break;
+            }
+        }
+        return s.Length;
     }
 
-    /// <summary>SQL değerini metne çevirir: 'x', CONVERT(0x.. USING utf8), X'..', 0x.., NULL.</summary>
-    public static string MetinDeger(string v)
+    // ------------------------------------------------------------------ SQL değerleri
+    static readonly Regex KarakterOneki = new(@"^_[a-z0-9]+\s*(?=[x0'])", CII);                       // _binary '…', _utf8 X'…'
+    static readonly Regex Donustur = new(@"^CONVERT\s*\(\s*(.+?)\s+USING\s+\w+\s*\)$", CII | RegexOptions.Singleline);
+
+    static string Temiz(string v)
     {
         v = (v ?? "").Trim();
         if (v.Length == 0 || v.Equals("NULL", StringComparison.OrdinalIgnoreCase)) return null;
-        var cm = Regex.Match(v, @"^CONVERT\s*\(\s*(?:0x([0-9a-f]*)|X'([0-9a-f]*)')\s+USING\s+\w+\s*\)$", RegexOptions.IgnoreCase);
-        if (cm.Success) return Encoding.UTF8.GetString(Convert.FromHexString(cm.Groups[1].Success && cm.Groups[1].Length > 0 ? cm.Groups[1].Value : cm.Groups[2].Value));
-        var b = IkiliDeger(v);
-        if (b != null && !v.StartsWith('\'')) return Encoding.UTF8.GetString(b);
-        if (v.Length >= 2 && v[0] == '\'' && v[^1] == '\'') return Sql.Coz(v[1..^1]);
-        return v;
+        return v[0] == '_' ? KarakterOneki.Replace(v, "") : v;
     }
 
-    /// <summary>SQL değerini baytlara çevirir: X'..' / 0x.. / '…' (base64 metin olabilir).</summary>
-    public static byte[] IkiliDeger(string v)
+    static byte[] Hex(string v)
     {
-        v = (v ?? "").Trim();
-        if (v.Length == 0 || v.Equals("NULL", StringComparison.OrdinalIgnoreCase)) return null;
         try
         {
-            if ((v.StartsWith("X'", StringComparison.OrdinalIgnoreCase)) && v.EndsWith('\'')) return Convert.FromHexString(v[2..^1]);
-            if (v.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) return Convert.FromHexString(v[2..]);
+            if (v.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) return Convert.FromHexString(v.AsSpan(2));
+            if (v.Length >= 3 && v[0] is 'X' or 'x' && v[1] == '\'' && v[^1] == '\'') return Convert.FromHexString(v.AsSpan(2, v.Length - 3));
+        }
+        catch (FormatException) { }
+        return null;
+    }
+
+    static string Tirnakli(string v) => v.Length >= 2 && v[0] == '\'' && v[^1] == '\'' ? Sql.Coz(v[1..^1]) : null;
+
+    /// <summary>SQL değeri → metin: 'x', X'…', 0x…, CONVERT(0x… USING utf8); NULL → null.</summary>
+    public static string MetinDeger(string deger)
+    {
+        var v = Temiz(deger);
+        if (v == null) return null;
+        var m = Donustur.Match(v);
+        if (m.Success && (v = Temiz(m.Groups[1].Value)) == null) return null;
+        if (Hex(v) is { } b) return Encoding.UTF8.GetString(b);
+        return Tirnakli(v) is { } s ? Utf8Onar(s) : v;
+    }
+
+    /// <summary>SQL değeri → baytlar. Tırnaklı değer, mysqldump'ın kaçışlı ham baytları ya da base64 metin olabilir.</summary>
+    static byte[] IkiliDeger(string deger)
+    {
+        var v = Temiz(deger);
+        if (v == null) return null;
+        if (Hex(v) is { } b) return b;
+        if (Tirnakli(v) is not { } s) return null;
+        // Yedek 1254 olarak okunduysa bazı baytlar 0xFF üstü harflere dönüşmüştür (0xFE → ş); aynı kodlamayla geri alınır
+        return s.Any(c => c > 0xFF) ? CodePagesEncodingProvider.Instance.GetEncoding(1254).GetBytes(s) : Encoding.Latin1.GetBytes(s);
+    }
+
+    // Ham bayt içeren yedek Latin1 / 1254 olarak okunur; o zaman UTF-8 yazılmış adlar bozuk görünür ("AyÅŸe" → "Ayşe")
+    static readonly Encoding[] TekBayt =
+    {
+        Encoding.GetEncoding("iso-8859-1", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
+        CodePagesEncodingProvider.Instance.GetEncoding(1254, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
+    };
+    static readonly UTF8Encoding KatiUtf8 = new(false, true);
+    static string Utf8Onar(string s)
+    {
+        if (s.All(char.IsAscii)) return s;
+        foreach (var k in TekBayt)
+            try { return KatiUtf8.GetString(k.GetBytes(s)); }
+            catch (ArgumentException) { }                    // bu kodlamadan gelmiyor ya da UTF-8 değil: ad zaten doğru
+        return s;
+    }
+
+    // ------------------------------------------------------------------ resim baytları
+    static ReadOnlySpan<byte> Png => new byte[] { 0x89, 0x50, 0x4E, 0x47 };
+    static string Uzanti(ReadOnlySpan<byte> b)
+    {
+        if (b.Length < 12) return null;
+        if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return ".jpg";
+        if (b.StartsWith(Png)) return ".png";
+        if (b.StartsWith("GIF8"u8)) return ".gif";
+        if (b.StartsWith("RIFF"u8) && b[8..].StartsWith("WEBP"u8)) return ".webp";
+        return b.StartsWith("BM"u8) ? ".bmp" : null;
+    }
+
+    /// <summary>Ham resim ya da resmin base64 metni → (resim baytları, en, boy). Resim değilse null.</summary>
+    public static (byte[] veri, int en, int boy)? ResimCoz(byte[] b)
+    {
+        if (b == null || b.Length < 24) return null;
+        if (Uzanti(b) != null) return Olc(b);
+        // base64 metin: Satış programı "/9j/…" yazar; "data:image/jpeg;base64," önekli de olabilir
+        int bas = 0;
+        if (b.AsSpan().StartsWith("data:"u8))
+        {
+            bas = b.AsSpan(0, Math.Min(b.Length, 100)).IndexOf((byte)',') + 1;
+            if (bas == 0) return null;
+        }
+        foreach (var x in b.AsSpan(bas, Math.Min(16, b.Length - bas)))
+            if (!char.IsAsciiLetterOrDigit((char)x) && x is not ((byte)'+' or (byte)'/' or (byte)'=' or (byte)'\r' or (byte)'\n')) return null;
+        var s = string.Concat(Encoding.ASCII.GetString(b, bas, b.Length - bas).Where(c => !char.IsWhiteSpace(c)));
+        try
+        {
+            var c = Convert.FromBase64String(s[..(s.Length - s.Length % 4)]);         // blob sınırında kesilmiş olabilir
+            return Uzanti(c) != null ? Olc(c) : null;
         }
         catch (FormatException) { return null; }
-        if (v.Length >= 2 && v[0] == '\'' && v[^1] == '\'') return Encoding.Latin1.GetBytes(Sql.Coz(v[1..^1]));
-        return null;
     }
 
-    /// <summary>Ham resim ya da resmin base64 metni (data: önekli olabilir) → çözülebilen resim baytları; değilse null.</summary>
-    public static byte[] ResimBaytlari(byte[] b)
+    static (byte[] veri, int en, int boy)? Olc(byte[] b)
     {
-        if (b == null || b.Length < 16) return null;
-        if (GecerliResim(b)) return b;
-        // base64 metin mi? (Satış programı: "/9j/…")
-        var s = Encoding.ASCII.GetString(b).Trim();
-        var i = s.IndexOf("base64,", StringComparison.OrdinalIgnoreCase);
-        if (s.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && i > 0) s = s[(i + 7)..];
-        if (Regex.IsMatch(s, @"^[A-Za-z0-9+/=\r\n]+$"))
-            try { var c = Convert.FromBase64String(s); if (GecerliResim(c)) return c; } catch (FormatException) { }
-        return null;
+        if (Resim.Boyutlar(b) is not { } o || o.en < 16 || o.boy < 16) return null;
+        return (b, o.en, o.boy);
     }
 
-    static bool GecerliResim(byte[] b)
-    {
-        bool imza = (b[0] == 0xFF && b[1] == 0xD8) || (b[0] == 0x89 && b[1] == 0x50) || (b[0] == 'G' && b[1] == 'I') ||
-                    (b[0] == 'R' && b[1] == 'I' && b.Length > 12 && b[8] == 'W') || (b[0] == 'B' && b[1] == 'M');
-        if (!imza) return false;
-        try { using var r = Resim.Coz(b); return r != null && r.Width >= 16 && r.Height >= 16; } catch { return false; }
-    }
+    // ------------------------------------------------------------------ Pro (SQLite)
+    static readonly Regex GeciciKlasor = new("^dbresim_[0-9a-f]{8}$", CI);
+    /// <summary>Pro veritabanının okunurken kullanılan geçici kopyasının klasörü mü? (Temizlik de tanır.)</summary>
+    public static bool GeciciMi(string klasorAdi) => GeciciKlasor.IsMatch(klasorAdi ?? "");
 
-    // ---------------------------------------------------------------- Pro SQLite
-    static List<(string ad, byte[] resim)> SqliteOku(string yol, Action<string> log)
+    static Okunan ProOku(string db, string klasor, CancellationToken t)
     {
-        // Canlı veritabanına dokunmamak için geçici kopya (+ -wal) okunur
-        var gecici = Path.Combine(Path.GetTempPath(), "dbresim_" + Guid.NewGuid().ToString("N")[..8] + ".db");
-        Kopyala(yol, gecici);
-        if (File.Exists(yol + "-wal")) Kopyala(yol + "-wal", gecici + "-wal");
-        var sonuc = new List<(string, byte[])>();
-        var klasorler = new List<string>
-        {
-            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(yol)) ?? "", "product-images"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "siparismatik-pro", "product-images"),
-        };
+        var sonuc = new Okunan { Bicim = "Pro veritabanı" };
+        // Program yarıda kapandıysa kalan kopyalar kişisel veri içerir
+        foreach (var d in Directory.EnumerateDirectories(Path.GetTempPath(), "dbresim_*"))
+            if (GeciciMi(Path.GetFileName(d)) && Directory.GetLastWriteTimeUtc(d) < DateTime.UtcNow.AddHours(-1))
+                try { Directory.Delete(d, true); } catch { }
+        var gecici = Path.Combine(Path.GetTempPath(), "dbresim_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(gecici);
         try
         {
-            using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = gecici, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+            var kopya = Path.Combine(gecici, "kopya.db");
+            Kopyala(db, kopya);
+            if (File.Exists(db + "-wal")) Kopyala(db + "-wal", kopya + "-wal");
+            using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = kopya, Pooling = false }.ToString());
             c.Open();
-            var tablolar = new List<string>();
-            using (var k = c.CreateCommand())
+            static string Tirnak(string ad) => "\"" + ad.Replace("\"", "\"\"") + "\"";
+            var tablolar = Satirlar(c, "SELECT name FROM sqlite_master WHERE type='table'").Select(r => Yazi(r[0])).Where(UrunTablosuMu).ToList();
+            foreach (var tablo in tablolar)
             {
-                k.CommandText = "SELECT name FROM sqlite_master WHERE type='table'";
-                using var r = k.ExecuteReader();
-                while (r.Read()) tablolar.Add(r.GetString(0));
-            }
-            foreach (var t in tablolar.Where(t => !KisiselTablo.IsMatch(t)))
-            {
-                var sutunlar = new List<(string ad, string tip)>();
-                using (var k = c.CreateCommand())
+                var sutunlar = Satirlar(c, $"PRAGMA table_info({Tirnak(tablo)})").Select(r => (ad: Yazi(r[1]), tip: Yazi(r[2]).ToLowerInvariant())).ToList();
+                var (adI, resimI) = SutunSec(sutunlar);
+                if (adI < 0 || resimI < 0) continue;
+                foreach (var r in Satirlar(c, $"SELECT {Tirnak(sutunlar[adI].ad)}, {Tirnak(sutunlar[resimI].ad)} FROM {Tirnak(tablo)}"))
                 {
-                    k.CommandText = $"PRAGMA table_info(\"{t.Replace("\"", "\"\"")}\")";
-                    using var r = k.ExecuteReader();
-                    while (r.Read()) sutunlar.Add((r.GetString(1), r.GetString(2).ToLowerInvariant()));
-                }
-                var ad = sutunlar.FirstOrDefault(s => AdSutunu.IsMatch(s.ad)).ad;
-                var resim = sutunlar.FirstOrDefault(s => ResimSutunu.IsMatch(s.ad)).ad;
-                if (ad == null || resim == null) continue;
-                using var k2 = c.CreateCommand();
-                k2.CommandText = $"SELECT \"{ad}\", \"{resim}\" FROM \"{t.Replace("\"", "\"\"")}\"";
-                using var r2 = k2.ExecuteReader();
-                while (r2.Read())
-                {
-                    if (r2.IsDBNull(0) || r2.IsDBNull(1)) continue;
-                    var isim = r2.GetString(0);
-                    byte[] b = null;
-                    var deger = r2.GetValue(1);
-                    if (deger is byte[] ham) b = ResimBaytlari(ham);
-                    else if (deger is string s && s.Length > 0)
+                    t.ThrowIfCancellationRequested();
+                    var ad = Yazi(r[0]).Trim();
+                    if (ad.Length == 0 || r[1] == null) continue;
+                    var ham = r[1] as byte[];
+                    if (ham == null)
                     {
-                        b = ResimBaytlari(Encoding.ASCII.GetBytes(s));           // base64 metin olarak saklanmış olabilir
-                        b ??= DosyadanOku(s, klasorler);                          // çoğunlukla dosya yolu
+                        var s = Yazi(r[1]).Trim();
+                        if (s.Length == 0) continue;
+                        ham = Encoding.UTF8.GetBytes(s);
+                        if (ResimCoz(ham) == null)
+                        {
+                            var yol = ResimDosyasi(s, klasor);
+                            if (yol == null) { sonuc.DosyasiYok++; continue; }
+                            ham = File.ReadAllBytes(yol);
+                        }
                     }
-                    if (b != null && !string.IsNullOrWhiteSpace(isim)) sonuc.Add((isim.Trim(), b));
+                    if (ResimCoz(ham) is { } x) sonuc.Resimler.Add(new UrunResmi(ad, x.veri, x.en, x.boy));
                 }
             }
         }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            foreach (var f in new[] { gecici, gecici + "-wal", gecici + "-shm" }) try { File.Delete(f); } catch { }
-        }
+        catch (SqliteException e) { throw new HataMesaji("Pro veritabanı okunamadı: " + e.Message); }
+        finally { try { Directory.Delete(gecici, true); } catch { } }
         return sonuc;
+    }
+
+    static string Yazi(object o) => Convert.ToString(o, CultureInfo.InvariantCulture) ?? "";
+
+    static IEnumerable<object[]> Satirlar(SqliteConnection c, string sql)
+    {
+        using var k = c.CreateCommand();
+        k.CommandText = sql;
+        using var r = k.ExecuteReader();
+        while (r.Read())
+        {
+            var d = new object[r.FieldCount];
+            for (int i = 0; i < d.Length; i++) d[i] = r.IsDBNull(i) ? null : r.GetValue(i);
+            yield return d;
+        }
     }
 
     static void Kopyala(string kaynak, string hedef)
@@ -224,96 +354,250 @@ public static class DbResim
         g.CopyTo(h);
     }
 
-    static byte[] DosyadanOku(string yol, List<string> klasorler)
+    /// <summary>
+    /// Pro'nun tuttuğu yoldan resim dosyası. Önce .db'nin yanındaki product-images klasörüne bakılır. Yolun kendisi yalnızca
+    /// Pro'nun resim klasörü dışındaysa kullanılır: bu bilgisayardaki aynı adlı dosya (u1.jpg …) başka bir müşterinin
+    /// veritabanına ait olabilir. Ağ yolları (\\sunucu\…) hiç açılmaz.
+    /// </summary>
+    static string ResimDosyasi(string yol, string klasor)
     {
-        try
-        {
-            var aday = new List<string>();
-            if (Path.IsPathFullyQualified(yol)) aday.Add(yol);
-            var ad = yol.Replace('\\', '/').Split('/').LastOrDefault();
-            if (!string.IsNullOrEmpty(ad)) aday.AddRange(klasorler.Select(k => Path.Combine(k, ad)));
-            foreach (var a in aday)
-                if (File.Exists(a)) { var b = File.ReadAllBytes(a); if (GecerliResim(b)) return b; }
-        }
-        catch { }
-        return null;
+        var ad = yol.Replace('\\', '/').Split('/')[^1];
+        if (ad.Length == 0 || ad.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+        var yaninda = Path.Combine(klasor ?? "", "product-images", ad);
+        if (File.Exists(yaninda)) return yaninda;
+        bool surucuYolu = yol.Length > 3 && char.IsAsciiLetter(yol[0]) && yol[1] == ':' && yol[2] is '\\' or '/';
+        return surucuYolu && !yol.Contains("product-images", StringComparison.OrdinalIgnoreCase) && Resim.ResimMi(yol) && File.Exists(yol) ? yol : null;
     }
 
-    // ---------------------------------------------------------------- kaydet + bul
-    /// <summary>Dosyalardan resimleri çıkarıp Klasor'e Ad.jpg olarak yazar. Aynı ad varsa büyük olan kalır.</summary>
-    public static List<Sonuc> Cikar(IEnumerable<string> dosyalar, Action<string> log, string klasor = null)
+    // ------------------------------------------------------------------ ürün adı eşleştirme
+    static readonly Regex Ayrac = new(@"[^\p{L}\p{N}]+", CI);
+    static readonly Regex HarfSayi = new(@"(?<=\p{N})(?=\p{L})|(?<=\p{L})(?=\p{N})", CI);
+    static readonly Dictionary<string, string> Esanlam = new()
     {
-        klasor ??= Klasor;
-        Directory.CreateDirectory(klasor);
-        var sonuclar = new List<Sonuc>();
-        foreach (var d in dosyalar.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase))
+        ["cola"] = "kola", ["l"] = "lt", ["litre"] = "lt", ["gram"] = "gr", ["g"] = "gr", ["kilo"] = "kg",
+        ["pors"] = "porsiyon", ["prs"] = "porsiyon", ["por"] = "porsiyon",
+    };
+    static readonly HashSet<string> Dolgu = new() { "ve", "ile", "adet", "porsiyon" };
+    static readonly HashSet<string> Birim = new() { "lt", "ml", "cl", "gr", "kg" };
+
+    /// <summary>"COLA 2.5 LT" ve "Cola 2,5lt" → kola 2 5 lt. Sayılar korunur: "Menü 1" ile "Menü 2" ayrı üründür.</summary>
+    static string[] Jetonlar(string ad)
+    {
+        var s = Metin.Norm(Metin.Emojisiz(ad ?? "")).Normalize(NormalizationForm.FormD);
+        s = string.Concat(s.Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark));
+        return Py.SplitWs(HarfSayi.Replace(Ayrac.Replace(s, " "), " ")).Select(k => Esanlam.GetValueOrDefault(k, k)).ToArray();
+    }
+
+    static bool SayiMi(string k) => k.All(char.IsDigit);
+
+    /// <summary>Kelime sırasından ve dolgu kelimelerden bağımsız: "Patates Porsiyon" = "PORSİYON PATATES".</summary>
+    static string Takim(IEnumerable<string> j)
+    {
+        var d = j.Where(k => !Dolgu.Contains(k)).OrderBy(k => k, StringComparer.Ordinal).ToArray();
+        return d.All(SayiMi) ? null : string.Join(' ', d);
+    }
+
+    /// <summary>Ölçüsü atılmış: "SU 0,5 LT" → su. Sayı yalnızca ölçü biriminden hemen önceyse atılır ("Menü 1" kalır).</summary>
+    static string[] Olcusuz(string[] j)
+    {
+        var d = new List<string>();
+        foreach (var k in j)
         {
-            string bicim = "?";
-            List<(string ad, byte[] resim)> liste;
-            try { liste = Oku(d, out bicim, log); }
-            catch (Exception e) when (e is not OperationCanceledException)
+            if (!Birim.Contains(k) || d.Count == 0 || !SayiMi(d[^1])) { d.Add(k); continue; }
+            while (d.Count > 0 && SayiMi(d[^1])) d.RemoveAt(d.Count - 1);
+        }
+        return d.ToArray();
+    }
+
+    // ------------------------------------------------------------------ kaynak klasörü (vt_…)
+    sealed class IndeksSatiri
+    {
+        public string Ad { get; set; }
+        public string Dosya { get; set; }
+        public int En { get; set; }
+        public int Boy { get; set; }
+        public string Ozet { get; set; }
+    }
+    sealed class Indeks
+    {
+        public int Surum { get; set; }
+        public string Bicim { get; set; }
+        public int DosyasiYok { get; set; }
+        public List<IndeksSatiri> Urunler { get; set; } = new();
+    }
+    static readonly JsonSerializerOptions Json = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    sealed class Kaynak
+    {
+        public string Bicim, Kimlik = "";
+        public int DosyasiYok, Adet;
+        readonly Dictionary<string, Kayit> _birebir = new(), _takim = new(), _olcusuz = new();
+
+        public static Kaynak Yukle(string klasor)
+        {
+            try
             {
-                log($"  ✗ {Path.GetFileName(d)} okunamadı: {e.Message}");
-                sonuclar.Add(new Sonuc(Path.GetFileName(d), bicim, 0, 0, 0));
-                continue;
+                var i = JsonSerializer.Deserialize<Indeks>(File.ReadAllText(Path.Combine(klasor, IndeksDosyasi)));
+                if (i == null || i.Surum != IndeksSurumu) return null;
+                var k = new Kaynak
+                {
+                    Bicim = i.Bicim, DosyasiYok = i.DosyasiYok,
+                    Kimlik = DbResim.Ozet(Encoding.ASCII.GetBytes(string.Concat(i.Urunler.Select(x => x.Ozet))))[..8],
+                };
+                foreach (var u in i.Urunler)
+                {
+                    var yol = Path.Combine(klasor, Path.GetFileName(u.Dosya ?? ""));
+                    if (File.Exists(yol)) k.Ekle(new Kayit(u.Ad, yol, u.En, u.Boy, u.Ozet));
+                }
+                return i.Urunler.Count > 0 && k.Adet == 0 ? null : k;
             }
-            int kayit = 0, atla = 0;
-            foreach (var g in liste.GroupBy(x => Metin.Norm(x.ad)))
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+        }
+
+        void Ekle(Kayit r)
+        {
+            var j = Jetonlar(r.Ad);
+            if (j.Length == 0) return;
+            Adet++;
+            _birebir.TryAdd(string.Join(' ', j), r);
+            if (Takim(j) is { } t) _takim.TryAdd(t, r);
+            // Ölçüsüz ad yalnızca tek ürünü gösteriyorsa işe yarar ("COLA 1 LT" + "COLA 2.5 LT" → hangisi belli değil)
+            if (Olcusuz(j) is var o && o.Length < j.Length && Takim(o) is { } ot && !_olcusuz.TryAdd(ot, r)) _olcusuz[ot] = null;
+        }
+
+        public Kayit Bul(string[] j)
+        {
+            if (_birebir.TryGetValue(string.Join(' ', j), out var r)) return r;
+            if (Takim(j) is not { } t) return null;
+            return _takim.TryGetValue(t, out r) || _olcusuz.TryGetValue(t, out r) ? r : null;
+        }
+    }
+
+    static string Ozet(byte[] b) => Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant();
+
+    /// <summary>Kaynağın değişip değişmediği: boyut + tarih (Pro'da -wal ve product-images klasörü de).</summary>
+    static string Imza(string yol)
+    {
+        var s = new StringBuilder();
+        foreach (var f in new[] { new FileInfo(yol), new FileInfo(yol + "-wal") })
+            if (f.Exists) s.Append(f.Length).Append('-').Append(f.LastWriteTimeUtc.Ticks).Append(';');
+        var resimler = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(yol)) ?? "", "product-images"));
+        if (resimler.Exists) s.Append(resimler.LastWriteTimeUtc.Ticks);
+        return Ozet(Encoding.ASCII.GetBytes(s.ToString()))[..8];
+    }
+
+    static Kaynak KaynakHazirla(string dosya, out string klasor, CancellationToken t)
+    {
+        var gercek = File.Exists(dosya) ? dosya : dosya + Arsiv.Uzanti;
+        if (!File.Exists(gercek)) throw new HataMesaji("dosya bulunamadı");
+        var onek = "vt_" + Ozet(Encoding.UTF8.GetBytes(Path.GetFullPath(dosya).ToLowerInvariant()))[..8];
+        klasor = Path.Combine(Klasor, $"{onek}_{Imza(gercek)}");
+        var indeks = Path.Combine(klasor, IndeksDosyasi);
+        if (Kaynak.Yukle(klasor) is { } hazir)
+        {
+            try { File.SetLastWriteTimeUtc(indeks, DateTime.UtcNow); } catch { }     // en son kullanılan en son budanır
+            return hazir;
+        }
+        Yaz(klasor, Oku(dosya, t), t);
+        // Aynı dosyanın önceki hâli ve çok eski kaynaklar
+        foreach (var d in Directory.EnumerateDirectories(Klasor, onek + "_*"))
+            if (!string.Equals(d, klasor, StringComparison.OrdinalIgnoreCase)) try { Directory.Delete(d, true); } catch { }
+        foreach (var d in Directory.GetDirectories(Klasor, "vt_*")
+                     .OrderByDescending(d => File.GetLastWriteTimeUtc(Path.Combine(d, IndeksDosyasi))).Skip(AzamiKaynak))
+            try { Directory.Delete(d, true); } catch { }
+        return Kaynak.Yukle(klasor) ?? new Kaynak();
+    }
+
+    static void Yaz(string klasor, Okunan o, CancellationToken t)
+    {
+        if (Directory.Exists(klasor)) Directory.Delete(klasor, true);                 // yarım kalmış yazım
+        Directory.CreateDirectory(klasor);
+        var ind = new Indeks { Surum = IndeksSurumu, Bicim = o.Bicim, DosyasiYok = o.DosyasiYok };
+        var dosyalar = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Aynı ürün birden çok satırdaysa en büyük resmi alınır
+        foreach (var g in o.Resimler.GroupBy(x => string.Join(' ', Jetonlar(x.Ad))).Where(g => g.Key.Length > 0))
+        {
+            t.ThrowIfCancellationRequested();
+            var r = g.OrderByDescending(x => (long)x.En * x.Boy).ThenByDescending(x => x.Veri.Length).First();
+            var ad = string.Concat(Metin.GuvenliAd(Metin.Emojisiz(r.Ad)).Where(c => !char.IsControl(c)));
+            if (ad.Length > 80) ad = ad[..80];
+            ad = ad.Trim(' ', '.');
+            if (ad.Length == 0) ad = "urun";
+            var uzanti = Uzanti(r.Veri);
+            var dosya = ad + uzanti;
+            for (int n = 2; !dosyalar.Add(dosya); n++) dosya = $"{ad} ({n}){uzanti}";
+            File.WriteAllBytes(Path.Combine(klasor, dosya), r.Veri);
+            ind.Urunler.Add(new IndeksSatiri { Ad = r.Ad, Dosya = dosya, En = r.En, Boy = r.Boy, Ozet = Ozet(r.Veri)[..16] });
+        }
+        File.WriteAllText(Path.Combine(klasor, IndeksDosyasi), JsonSerializer.Serialize(ind, Json), new UTF8Encoding(false));
+    }
+
+    // ------------------------------------------------------------------ kullanım
+    public sealed record DosyaSonucu(string Yol, string Bicim, int Adet, int DosyasiYok, string Hata);
+
+    /// <summary>Bir işte kullanılacak veritabanı resimleri: seçili dosyalar (bu müşterinin) + daha önce okunmuş diğerleri.</summary>
+    public sealed class Secim
+    {
+        internal readonly List<object> Secili = new(), Arsivdekiler = new();
+        public readonly List<DosyaSonucu> Dosyalar = new();
+        /// <summary>Seçili dosyaların içerik kimliği (aynı soruyu tekrar sormamak için).</summary>
+        public string Kimlik = "";
+
+        /// <summary>Seçili dosyalarda (öncelik sırasıyla) adı tutan ürünün resmi.</summary>
+        public Kayit Bul(string ad) => Ara(Secili, Jetonlar(ad));
+
+        /// <summary>Daha önce okunmuş başka veritabanlarında adı tutan ürünün resmi. "Menü 1", "Kampanya 2" gibi adlar her
+        /// işletmede başka bir şeydir, onlar için bakılmaz.</summary>
+        public Kayit ArsivBul(string ad)
+        {
+            var j = Jetonlar(ad);
+            return j.Any(k => k.StartsWith("menu", StringComparison.Ordinal) || k.StartsWith("kampanya", StringComparison.Ordinal)
+                              || k.StartsWith("firsat", StringComparison.Ordinal)) ? null : Ara(Arsivdekiler, j);
+        }
+
+        static Kayit Ara(List<object> kaynaklar, string[] j)
+        {
+            if (j.Length == 0) return null;
+            foreach (Kaynak k in kaynaklar)
+                if (k.Bul(j) is { } r) return r;
+            return null;
+        }
+    }
+
+    /// <summary>Seçili dosyaları okur (değişmediyse yeniden okumaz) ve daha önce okunmuş kaynakları yükler.</summary>
+    public static Secim Hazirla(IEnumerable<string> dosyalar, Action<string> log = null, CancellationToken t = default)
+    {
+        log ??= _ => { };
+        var secim = new Secim();
+        lock (Kilit)
+        {
+            Directory.CreateDirectory(Klasor);
+            var secili = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in dosyalar.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                var (ad, resim) = g.OrderByDescending(x => x.resim.Length).First();
-                var dosyaAdi = Metin.GuvenliAd(ad);
-                if (dosyaAdi.Length > 100) dosyaAdi = dosyaAdi[..100].TrimEnd('.', ' ');
-                if (dosyaAdi.Length == 0) { atla++; continue; }
-                var hedef = Path.Combine(klasor, dosyaAdi + ".jpg");
+                var ad = Path.GetFileName(d);
                 try
                 {
-                    using var img = Resim.Coz(resim);
-                    if (img == null) { atla++; continue; }
-                    // Aynı ad daha önce (başka yedekten) geldiyse büyük çözünürlüklü olan kalır
-                    if (File.Exists(hedef))
-                    {
-                        using var eski = Resim.Coz(File.ReadAllBytes(hedef));
-                        if (eski != null && (long)eski.Width * eski.Height >= (long)img.Width * img.Height) { atla++; continue; }
-                    }
-                    File.WriteAllBytes(hedef, Resim.Jpeg(img, 92));
-                    kayit++;
+                    var k = KaynakHazirla(d, out var klasor, t);
+                    secili.Add(klasor);
+                    secim.Secili.Add(k);
+                    secim.Kimlik += k.Kimlik + ";";
+                    secim.Dosyalar.Add(new DosyaSonucu(d, k.Bicim, k.Adet, k.DosyasiYok, null));
+                    if (k.Adet > 0) log($"  ✓ {ad} ({k.Bicim}): {k.Adet} ürün resmi" + (k.DosyasiYok > 0 ? $", {k.DosyasiYok} ürünün resim dosyası yok" : ""));
+                    else if (k.DosyasiYok > 0)
+                        log($"  ! {ad}: {k.DosyasiYok} ürünün resmi var ama dosyaları bulunamadı. Pro resimleri ayrı tutar: product-images klasörünü .db dosyasının yanına kopyala.");
+                    else log($"  • {ad} ({k.Bicim}): içinde ürün resmi yok");
                 }
-                catch { atla++; }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    log($"  ✗ {ad}: veritabanındaki resimler okunamadı ({e.Message})");
+                    secim.Dosyalar.Add(new DosyaSonucu(d, null, 0, 0, e.Message));
+                }
             }
-            log($"  ✓ {Path.GetFileName(d)} ({bicim}): {liste.Count} resim bulundu, {kayit} ürün resmi kaydedildi" + (atla > 0 ? $", {atla} atlandı" : ""));
-            sonuclar.Add(new Sonuc(Path.GetFileName(d), bicim, liste.Count, kayit, atla));
+            foreach (var klasor in Directory.GetDirectories(Klasor, "vt_*").Where(k => !secili.Contains(k))
+                         .OrderByDescending(k => File.GetLastWriteTimeUtc(Path.Combine(k, IndeksDosyasi))))
+                if (Kaynak.Yukle(klasor) is { Adet: > 0 } k) secim.Arsivdekiler.Add(k);
         }
-        Yerel.Temizle();
-        return sonuclar;
+        return secim;
     }
-
-    static readonly Dictionary<string, (DateTime, long)> Okunan = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Çıktı için seçili şablon dosyalarını (SQL / Satış / Pro) yalnızca değiştiyse yeniden okur.</summary>
-    public static void GerekirseCikar(IEnumerable<string> dosyalar, Action<string> log)
-    {
-        var yeni = new List<string>();
-        foreach (var d in dosyalar.Where(x => !string.IsNullOrWhiteSpace(x) && File.Exists(x)))
-        {
-            var fi = new FileInfo(d);
-            var imza = (fi.LastWriteTimeUtc, fi.Length);
-            lock (Okunan)
-            {
-                if (Okunan.TryGetValue(d, out var o) && o == imza) continue;
-                Okunan[d] = imza;
-            }
-            yeni.Add(d);
-        }
-        if (yeni.Count > 0) Cikar(yeni, log);
-    }
-
-    /// <summary>Veritabanından çıkarılmış ve adı ürünle birebir tutan resim (yoksa null).</summary>
-    public static string Bul(string ad, string kategoriYolu, Action<string> log = null)
-    {
-        if (!Directory.Exists(Klasor)) return null;
-        var e = Yerel.Bul(Klasor, ad, kategoriYolu, log);
-        return e != null && e.Birebir ? e.Yol : null;
-    }
-
-    public static int Sayi() => Directory.Exists(Klasor) ? Directory.EnumerateFiles(Klasor, "*.jpg").Count() : 0;
 }
