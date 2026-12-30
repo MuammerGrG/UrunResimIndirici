@@ -113,7 +113,7 @@ api.motor.olay((o) => {
     const coz = bekleyenCevaplar.get(o.id);
     if (coz) { bekleyenCevaplar.delete(o.id); coz(o); }
   } else if (o.olay === 'log') log(o.metin);
-  else if (o.olay === 'metin') { $('#metin').value = o.metin; listeyiYenile(); }
+  else if (o.olay === 'metin') { $('#metin').value = o.metin; listeyiYenile().then(kartlariEsitle); }
   else if (o.olay === 'urun') urunOlayi(o);
   else if (o.olay === 'vt') vtGoster(o);
 });
@@ -144,7 +144,7 @@ function adimaGit(a) {
     else b.removeAttribute('aria-current');
   }
   for (const p of $$('.panel')) p.hidden = p.dataset.panel !== a;
-  if (a === 'resim') galeriYukle();
+  if (a === 'resim') { galeriYukle(); arsivGoster(); }
   if (a === 'cikti') modGoster();
   if (a === 'temizlik') temizlikTara();
   if (a === 'muzik') muzikFormu();
@@ -179,7 +179,7 @@ function durumlariGuncelle() {
   $('#btn-temizle').disabled = mesgul || $('#btn-temizle').dataset.secim !== '1';
   $('#btn-oku').disabled = mesgul || !D.dosyalar.length;
   $('#btn-oku').textContent = $('#liste').value.trim() && D.dosyalar.length ? 'Broşürle listeyi birleştir' : 'Menüyü oku';
-  $('#btn-indir').textContent = [...D.isler.values()].some((a) => a.startsWith('Resim')) ? 'İndiriliyor…' : 'Resimleri indir';
+  $('#btn-indir').textContent = resimIniyor() ? 'İndiriliyor…' : 'Resimleri indir';
 }
 
 // ------------------------------------------------------------------ 1) kaynak
@@ -381,7 +381,9 @@ $('#btn-resime-gec').onclick = () => adimaGit('resim');
 
 // ------------------------------------------------------------------ 3) resimler
 function kartAnahtar(yol, ad) { return yol + '/' + ad; }
-const durumYazi = { vt: 'veritabanından', yerel: 'kendi arşivinden', var: 'hazır', indi: 'internetten', yedek: 'bulunamadı, adı yazılı kart', yok: 'bulunamadı', brosur: 'broşürden kesildi', bekliyor: 'sırada', elle: 'elle seçildi' };
+const durumYazi = { arsiv: 'ürün arşivinden', vt: 'veritabanından', yerel: 'kendi arşivinden', var: 'hazır', indi: 'internetten', yedek: 'bulunamadı, adı yazılı kart', yok: 'bulunamadı', brosur: 'broşürden kesildi', bekliyor: 'sırada', elle: 'elle seçildi' };
+
+const resimIniyor = () => [...D.isler.values()].some((a) => a.startsWith('Resim'));
 
 async function galeriYukle() {
   if (!D.ayar.cikti) return;
@@ -391,11 +393,19 @@ async function galeriYukle() {
       for (const u of k.urunler) {
         const a = kartAnahtar(k.yol, u.ad);
         const eski = D.galeri.get(a);
-        D.galeri.set(a, { durum: u.resim ? (eski?.durum && eski.durum !== 'bekliyor' ? eski.durum : 'var') : (eski?.durum || 'bekliyor'), resim: u.resim });
+        // İndirme sürerken resim, motor kütüphaneye baktıktan hemen sonra konmuş olabilir: bilinen resim silinmez
+        const resim = u.resim || (resimIniyor() && eski?.resim) || null;
+        D.galeri.set(a, { durum: resim ? (eski?.durum && eski.durum !== 'bekliyor' ? eski.durum : 'var') : (eski?.durum || 'bekliyor'), resim });
       }
     galeriCiz(r.kategoriler);
   } catch { galeriCiz([]); }
   durumlariGuncelle();
+}
+
+// Kategorisiz liste indirme başlarken kategorilere ayrılır; kartlar da yeni kategorilerle çizilmezse konan resimler iş bitene kadar görünmez
+function kartlariEsitle() {
+  const cizili = new Set($$('.urun-kart').map((k) => k.dataset.anahtar));
+  if (D.adim === 'resim' && D.kategoriler.some((k) => k.urunler.some((u) => !cizili.has(kartAnahtar(k.yol, u.ad))))) galeriYukle();
 }
 
 function galeriCiz(kategoriler) {
@@ -485,11 +495,19 @@ function urunOlayi(o) {
   sonraki?.classList.add('calisiyor');
 }
 
-for (const id of ['adet', 'ek', 'klasorArama', 'otomatikCikti', 'resimKontrol', 'vtResim']) {
+for (const id of ['adet', 'ek', 'klasorArama', 'otomatikCikti', 'resimKontrol', 'arsivResim', 'vtResim']) {
   $('#' + id).addEventListener('change', () => {
     const e = $('#' + id);
     ayarKaydet({ [id]: e.type === 'checkbox' ? e.checked : e.type === 'number' ? Math.max(1, Math.min(10, +e.value || 1)) : e.value });
   });
+}
+
+// Ürün arşivi (resim kütüphanesi) her indirmede büyür: kaç resim olduğu seçeneğin yanında görünür
+async function arsivGoster() {
+  try {
+    const { sayi } = await motor('arsiv_say', { cikti: D.ayar.cikti }, { sessiz: true });
+    $('#arsiv-durum').textContent = sayi ? `(${sayi.toLocaleString('tr-TR')} resim)` : '(henüz boş)';
+  } catch { $('#arsiv-durum').textContent = ''; }
 }
 
 // ------------------------------------------------------------------ veritabanındaki resimler
@@ -568,14 +586,15 @@ $('#btn-indir').onclick = async () => {
     const r = await motor('indir', {
       metin: $('#metin').value, cikti: D.ayar.cikti, adet: +$('#adet').value || 1, ek: $('#ek').value,
       klasorArama: $('#klasorArama').checked, yenile: $('#yenile').checked, kirpmalar: D.kirpmalar, saglayici: saglayici(), yerelArsiv: D.ayar.yerelArsiv || '', resimKontrol: $('#resimKontrol').checked,
-      elle: elleKonanlar(), ...vt,
+      arsivden: $('#arsivResim').checked, elle: elleKonanlar(), ...vt,
     }, { ad: 'Resimler indiriliyor' });
     $('#metin').value = r.metin;
     if ($('#yenile').checked) D.elle.clear();          // hepsi yeniden indirildi: elle seçilenler de değişti
     $('#yenile').checked = false;
     await listeyiYenile();
     await galeriYukle();
-    $('#ilerleme-yazi').textContent = r.basarisiz.length ? `bitti, ${r.basarisiz.length} ürünün resmi bulunamadı` : 'bitti';
+    $('#ilerleme-yazi').textContent = ['bitti', r.arsivden && `${r.arsivden} resim ürün arşivinden`,
+      r.basarisiz.length && `${r.basarisiz.length} ürünün resmi bulunamadı`].filter(Boolean).join(', ');
     if ($('#otomatikCikti').checked && ({ pro: D.ayar.proDb, satis: D.ayar.satisSql }[D.ayar.ciktiModu] ?? D.ayar.sql)) {
       log('');
       await ciktiOlustur();
@@ -584,6 +603,7 @@ $('#btn-indir').onclick = async () => {
     $$('.urun-kart.calisiyor').forEach((k) => k.classList.remove('calisiyor'));
     $('#ilerleme-yazi').textContent = 'durdu';
   }
+  arsivGoster();
 };
 $('#btn-kutuphane').onclick = () => api.dosya.goster(D.ayar.cikti);
 
@@ -769,6 +789,7 @@ function formuDoldur() {
   $('#klasorArama').checked = !!a.klasorArama;
   $('#otomatikCikti').checked = a.otomatikCikti !== false;
   $('#resimKontrol').checked = a.resimKontrol !== false;
+  $('#arsivResim').checked = a.arsivResim !== false;
   $('#vtResim').checked = a.vtResim !== false;
   for (const id of ['sql', 'satisSql', 'proDb', 'proKullanici', 'proOpsiyonlar']) $('#' + id).value = a[id] || '';
   $('#proIcecekOpsiyon').checked = !!a.proIcecekOpsiyon;

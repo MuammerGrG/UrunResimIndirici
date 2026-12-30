@@ -141,6 +141,7 @@
           <label class="kutu"><input type="checkbox" id="yenile"> Var olanları yeniden indir</label>
           <label class="kutu" title="Her ürün için birkaç aday resim indirilir, yapay zekâ ürünü gösterenini seçer. Biraz yavaşlatır."><input type="checkbox" id="resimKontrol"> Resimleri yapay zekâyla kontrol et</label>
           <label class="kutu"><input type="checkbox" id="otomatikCikti"> Bitince POS çıktısını da oluştur</label>
+          <label class="kutu" title="Ürün arşivi: indirdikçe büyüyen ortak resim kütüphanesi. Ürünün resmi başka bir firma ya da kategori için daha önce indirildiyse internette aranmadan o kullanılır. &quot;Var olanları yeniden indir&quot; seçiliyken kullanılmaz."><input type="checkbox" id="arsivResim"> Ürün arşivindeki resimleri kullan <span class="ipucu" id="arsiv-durum"></span></label>
           <label class="kutu" title="POS çıktısı için seçtiğin SQL yedeği, Satış yedeği ya da Pro veritabanında ürünün resmi varsa internette aramadan o kullanılır."><input type="checkbox" id="vtResim"> Veritabanındaki resimleri kullan</label>
           <button type="button" class="hafif" id="btn-vt-resim" title="Müşterinin başka bir SQL yedeği ya da Pro veritabanı varsa resimleri oradan al">Veritabanından resim al…</button>
           <span class="ipucu" id="vt-resim-durum" role="status"></span>
@@ -430,7 +431,7 @@
     </fieldset>
     <fieldset>
       <legend>Klasörler</legend>
-      <label class="alan">Resim kütüphanesi (tüm firmalar için ortak)
+      <label class="alan">Resim kütüphanesi (ürün arşivi; indirdikçe büyür, tüm firmalar için ortak)
         <span class="dosya-sec"><input id="cikti"><button type="button" class="hafif" data-klasor-sec="cikti">Seç</button></span>
       </label>
       <label class="alan">Kendi resim arşivim (isteğe bağlı)

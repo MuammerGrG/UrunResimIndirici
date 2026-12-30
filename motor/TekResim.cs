@@ -636,7 +636,12 @@ public static class TekResim
                 hedef = AdKisalt(hedef);
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(hedef)));
                 // Kütüphanedeki eski resim ancak yenisi indirilip işlendikten sonra değişir (inmezse eskisi kalır)
-                if (kok != null) Arama.ResimDegistir(Path.GetDirectoryName(hedef), Path.GetFileNameWithoutExtension(hedef), cikti);
+                if (kok != null)
+                {
+                    var (klasor, ad) = (Path.GetDirectoryName(hedef), Path.GetFileNameWithoutExtension(hedef));
+                    Arama.ResimDegistir(klasor, ad, cikti);
+                    Arama.IsaretleriKaldir(kok, Path.GetRelativePath(kok, klasor), ad);
+                }
                 else await File.WriteAllBytesAsync(hedef, cikti, c.T);
                 using var son = Resim.Coz(cikti);
                 // Stok resimlerde atıf: dosyanın yanına <ad>_atif.txt (kütüphanede kökteki _atiflar.txt listesine eklenir)

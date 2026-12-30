@@ -145,7 +145,8 @@ public static class Komutlar
         }
     }
 
-    static async Task<int> AramaTerimleriYaz(List<Kategori> k, Yapay.Saglayici s, Is c, Func<string, bool> gereksiz = null)
+    /// <summary>İnternette aranacak ürünlere yapay zekâyla arama terimi yazar; yazılan ürün sayısı döner.</summary>
+    static async Task<int> AramaTerimleriYaz(List<Kategori> k, Yapay.Saglayici s, Is c, HashSet<Urun> aranacak)
     {
         if (s.Ad == "ollama" || !s.AnahtarVar) return 0;
         var eksik = new List<(Kategori kat, Urun u)>();
@@ -154,7 +155,7 @@ public static class Komutlar
             var ust = Metin.Norm(kat.Yol.Split('/')[0]);
             if (ManavKategori.Any(ust.Contains)) continue;
             foreach (var u in kat.Urunler)
-                if (Metin.PorsNorm(u.Arama) == Metin.PorsNorm(u.Ad) && !(gereksiz?.Invoke(u.Ad) ?? false)) eksik.Add((kat, u));
+                if (aranacak.Contains(u) && Metin.PorsNorm(u.Arama) == Metin.PorsNorm(u.Ad)) eksik.Add((kat, u));
         }
         if (eksik.Count == 0) return 0;
         c.Log($"{eksik.Count} ürün için yapay zekâyla arama terimi yazılıyor (doğru resim için)...");
@@ -256,26 +257,30 @@ public static class Komutlar
                     int eslesen = k.Sum(x => x.Urunler.Count(u => vt.Bul(u.Ad) != null));
                     c.Log($"Seçili veritabanında {vtResim} ürün resmi var; " + (eslesen > 0 ? $"listedeki {eslesen} ürünle eşleşti.\n" : "listedeki adlarla eşleşen yok.\n"));
                 }
-                if (B(a, "yapayZeka", true))
-                {
-                    // Resmi veritabanından gelecek ürün internette aranmaz, arama terimi gerekmez
-                    var yazildi = await AramaTerimleriYaz(k, Saglayici(a), c, B(a, "yenile") ? null : ad => vt?.Bul(ad) != null);
-                    if (yazildi > 0)
-                    {
-                        var odemeSatirlari = Py.SplitLines(yeni).Select(Py.Strip).Where(Metin.OdemeSatiriMi).ToList();
-                        yeni = Metin.ListeYaz(k) + (odemeSatirlari.Count > 0 ? "\n\n" + string.Join("\n", odemeSatirlari) : "");
-                        c.Olay("metin", new JsonObject { ["metin"] = yeni });
-                    }
-                }
                 var cikti = S(a, "cikti");
                 if (cikti.Length == 0) throw new HataMesaji("Resim ana klasörü seçilmedi.");
-                int toplam = Say(k), sira = 0;
+                // Ürün arşivi: kütüphanede başka kategoride (başka firma için) duran aynı ürünün resmi. "Var olanları yeniden indir"de kullanılmaz.
+                UrunArsivi arsiv = null;
+                if (B(a, "arsivden") && !B(a, "yenile"))
+                {
+                    arsiv = await Task.Run(() => UrunArsivi.Oku(cikti, c.T), c.T);
+                    if (arsiv.Sayi > 0) c.Log($"Ürün arşivinde {arsiv.Sayi} resim var; listedeki ürünlerden arşivde olanlar internette aranmaz.\n");
+                }
+                async Task AramaTerimleri(HashSet<Urun> aranacak)
+                {
+                    if (!B(a, "yapayZeka", true) || await AramaTerimleriYaz(k, Saglayici(a), c, aranacak) == 0) return;
+                    var odemeSatirlari = Py.SplitLines(yeni).Select(Py.Strip).Where(Metin.OdemeSatiriMi).ToList();
+                    yeni = Metin.ListeYaz(k) + (odemeSatirlari.Count > 0 ? "\n\n" + string.Join("\n", odemeSatirlari) : "");
+                    c.Olay("metin", new JsonObject { ["metin"] = yeni });
+                }
+                int toplam = Say(k), sira = 0, arsivden = 0;
                 bool ustune = B(a, "vtUstune");
                 var elle = L(a, "elle").ToHashSet();                    // bu oturumda "Dosya seç" / "Farklı resim" ile seçilenler
                 var basarisiz = await Arama.HepsiniIndir(k, cikti, Math.Max(1, I(a, "adet", 1)), S(a, "ek"), c.Log,
                     (yol, u, durum, resim) =>
                     {
                         sira++;
+                        if (durum == Arama.Durum.Arsiv) arsivden++;
                         c.Olay("urun", new JsonObject
                         {
                             ["yol"] = yol, ["ad"] = u.Ad, ["durum"] = durum.ToString().ToLowerInvariant(), ["resim"] = resim,
@@ -284,10 +289,10 @@ public static class Komutlar
                     },
                     B(a, "klasorArama"), B(a, "yenile"), Kirpmalar(a), c.T, Program.Surum, S(a, "yerelArsiv"),
                     Dogrulayici(a, c, Metin.YemekListesiMi(k)) is { } dg ? (kat, u, d) => dg(d, u.Ad, u.Arama, kat.Yol) : null,
-                    vt, (kat, u) => ustune && !elle.Contains($"{kat.Yol}/{u.Ad}"), (kat, u) => elle.Contains($"{kat.Yol}/{u.Ad}"));
+                    vt, (kat, u) => ustune && !elle.Contains($"{kat.Yol}/{u.Ad}"), (kat, u) => elle.Contains($"{kat.Yol}/{u.Ad}"), arsiv, AramaTerimleri);
                 return new JsonObject
                 {
-                    ["metin"] = yeni, ["basarisiz"] = new JsonArray(basarisiz.Select(x => (JsonNode)x).ToArray()),
+                    ["metin"] = yeni, ["basarisiz"] = new JsonArray(basarisiz.Select(x => (JsonNode)x).ToArray()), ["arsivden"] = arsivden,
                     ["kategoriler"] = KategoriJson(k, cikti),
                 };
             }
@@ -317,9 +322,7 @@ public static class Komutlar
                 var jpeg = Resim.KareJpeg(await File.ReadAllBytesAsync(S(a, "dosya"), c.T), kucukDeOlur: true)
                            ?? throw new HataMesaji("Seçilen dosya resim olarak açılamadı.");
                 var hedef = Arama.ResimDegistir(klasor, ad, jpeg);
-                var kayit = Arama.KullanilanOku(S(a, "cikti"));
-                if (kayit.TryGetValue($"{S(a, "yol").Replace('/', Path.DirectorySeparatorChar)}/{ad}", out var l) && l.Remove(Arama.YedekIsareti))
-                    Arama.KullanilanYaz(S(a, "cikti"), kayit);
+                Arama.IsaretleriKaldir(S(a, "cikti"), S(a, "yol"), ad);
                 c.Log($"  ✓ {ad} (elle seçilen resim konuldu)");
                 return new JsonObject { ["resim"] = hedef };
             }
@@ -330,6 +333,10 @@ public static class Komutlar
                 foreach (var f in Arama.MevcutResimler(klasor, ad)) File.Delete(Path.Combine(klasor, f));
                 return new JsonObject { ["resim"] = null };
             }
+
+            case "arsiv_say":
+                // Resimler sayfasında "Ürün arşivindeki resimleri kullan" seçeneğinin yanında görünür
+                return new JsonObject { ["sayi"] = await Task.Run(() => UrunArsivi.Oku(S(a, "cikti"), c.T).Sayi, c.T) };
 
             case "galeri":
             {

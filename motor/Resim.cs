@@ -192,6 +192,17 @@ public static class Resim
         (new SKColor(243, 229, 245), new SKColor(106, 27, 154)), (new SKColor(255, 248, 225), new SKColor(191, 144, 0)),
     };
 
+    /// <summary>Resim, <see cref="YedekGorsel"/>'in çizdiği adı yazılı kart mı? (Köşeler zemin, çerçeve ve daire ana renk, içi beyaz.)</summary>
+    public static bool YedekKartMi(byte[] veri)
+    {
+        using var b = Coz(veri);
+        if (b == null || b.Width != Boyut || b.Height != Boyut) return false;
+        static bool Yakin(SKColor x, SKColor y, int pay) => Math.Abs(x.Red - y.Red) <= pay && Math.Abs(x.Green - y.Green) <= pay && Math.Abs(x.Blue - y.Blue) <= pay;
+        bool Hepsi(SKColor renk, int pay, params (int x, int y)[] n) => n.All(p => Yakin(b.GetPixel(p.x, p.y), renk, pay));
+        return Hepsi(SKColors.White, 12, (60, 300), (540, 300))
+            && Paletler.Any(p => Hepsi(p.zemin, 12, (4, 4), (595, 4), (4, 595), (595, 595)) && Hepsi(p.ana, 24, (240, 170), (360, 170)) && Hepsi(p.ana, 60, (34, 300), (565, 300)));
+    }
+
     static SKTypeface Yazi(bool kalin)
     {
         foreach (var aile in new[] { "Arial", "Segoe UI", "DejaVu Sans", "Liberation Sans" })

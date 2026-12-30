@@ -21,8 +21,12 @@ bulamazsa **Ayarlar → Eski sürümün ayarlarını içe aktar** ile `ayarlar.j
 2. **Ürün listesi** — sağda kategoriler, fiyatlar ve porsiyonlar (Az / Tam / 1,5 / Duble…) canlı görünür;
    soldaki metinden düzelt.
 3. **Resimler** — tek tuşla indirir. Beğenmediğin resimde **Farklı resim** ya da **Dosya seç**;
-   dosyayı karta sürükleyip bırakmak da olur; elle seçtiğin resmi toplu indirme değiştirmez. Çıktı için seçtiğin SQL yedeği, Satış yedeği ya da Pro
-   veritabanında ürünün resmi varsa internette aramadan o kullanılır (**Veritabanındaki resimleri kullan**);
+   dosyayı karta sürükleyip bırakmak da olur; elle seçtiğin resmi toplu indirme değiştirmez.
+   Ürünün resmi başka bir firma ya da kategori için daha önce indirildiyse internette aranmadan **ürün arşivinden**
+   kullanılır (**Ürün arşivindeki resimleri kullan**). Arşiv, ortak resim kütüphanesidir ve indirdikçe büyür. Aynı adlı
+   başka ürünler karışmasın diye kategoriye de bakılır: "Karışık", Tostlar'da tost, Pizzalar'da pizzadır.
+   Çıktı için seçtiğin SQL yedeği, Satış yedeği ya da Pro veritabanında ürünün resmi varsa internette aramadan o
+   kullanılır (**Veritabanındaki resimleri kullan**);
    başka bir yedekten almak için **Veritabanından resim al…**. Yalnızca ürün tabloları okunur. Pro resimleri
    ayrı tuttuğu için `product-images` klasörü `.db` dosyasının yanında olmalı.
 4. **POS çıktısı** — `.sql` yedeği ya da Pro veritabanı düz olarak `Teslim\<firma>` klasörüne yazılır;

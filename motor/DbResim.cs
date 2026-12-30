@@ -383,7 +383,7 @@ public static class DbResim
     static readonly HashSet<string> Birim = new() { "lt", "ml", "cl", "gr", "kg" };
 
     /// <summary>"COLA 2.5 LT" ve "Cola 2,5lt" → kola 2 5 lt. Sayılar korunur: "Menü 1" ile "Menü 2" ayrı üründür.</summary>
-    static string[] Jetonlar(string ad)
+    internal static string[] Jetonlar(string ad)
     {
         var s = Metin.Norm(Metin.Emojisiz(ad ?? "")).Normalize(NormalizationForm.FormD);
         s = string.Concat(s.Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark));
@@ -393,14 +393,14 @@ public static class DbResim
     static bool SayiMi(string k) => k.All(char.IsDigit);
 
     /// <summary>Kelime sırasından ve dolgu kelimelerden bağımsız: "Patates Porsiyon" = "PORSİYON PATATES".</summary>
-    static string Takim(IEnumerable<string> j)
+    internal static string Takim(IEnumerable<string> j)
     {
         var d = j.Where(k => !Dolgu.Contains(k)).OrderBy(k => k, StringComparer.Ordinal).ToArray();
         return d.All(SayiMi) ? null : string.Join(' ', d);
     }
 
     /// <summary>Ölçüsü atılmış: "SU 0,5 LT" → su. Sayı yalnızca ölçü biriminden hemen önceyse atılır ("Menü 1" kalır).</summary>
-    static string[] Olcusuz(string[] j)
+    internal static string[] Olcusuz(string[] j)
     {
         var d = new List<string>();
         foreach (var k in j)
@@ -410,6 +410,10 @@ public static class DbResim
         }
         return d.ToArray();
     }
+
+    /// <summary>"Menü 1", "Kampanya 2" gibi adlar her işletmede başka bir şeydir: başka firmanın resmi kullanılmaz.</summary>
+    internal static bool IsletmeyeOzel(string[] j) => j.Any(k => k.StartsWith("menu", StringComparison.Ordinal)
+        || k.StartsWith("kampanya", StringComparison.Ordinal) || k.StartsWith("firsat", StringComparison.Ordinal));
 
     // ------------------------------------------------------------------ kaynak klasörü (vt_…)
     sealed class IndeksSatiri
@@ -548,13 +552,12 @@ public static class DbResim
         /// <summary>Seçili dosyalarda (öncelik sırasıyla) adı tutan ürünün resmi.</summary>
         public Kayit Bul(string ad) => Ara(Secili, Jetonlar(ad));
 
-        /// <summary>Daha önce okunmuş başka veritabanlarında adı tutan ürünün resmi. "Menü 1", "Kampanya 2" gibi adlar her
-        /// işletmede başka bir şeydir, onlar için bakılmaz.</summary>
-        public Kayit ArsivBul(string ad)
+        /// <summary>Daha önce okunmuş başka veritabanlarında adı tutan ürünün resmi. Oradaki kategori bilinmediğinden, ürünün ne
+        /// olduğunu ancak kategorisi söylüyorsa ("Karışık", Tostlar'da) bakılmaz.</summary>
+        public Kayit ArsivBul(string ad, string kategoriYolu = null)
         {
             var j = Jetonlar(ad);
-            return j.Any(k => k.StartsWith("menu", StringComparison.Ordinal) || k.StartsWith("kampanya", StringComparison.Ordinal)
-                              || k.StartsWith("firsat", StringComparison.Ordinal)) ? null : Ara(Arsivdekiler, j);
+            return IsletmeyeOzel(j) || !UrunArsivi.AyniUrun(ad, kategoriYolu, null) ? null : Ara(Arsivdekiler, j);
         }
 
         static Kayit Ara(List<object> kaynaklar, string[] j)

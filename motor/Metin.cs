@@ -599,7 +599,7 @@ public static class Metin
             "kuru kayisi", "kuru incir" }),
     };
 
-    static readonly (string, string[])[] Restoran =
+    internal static readonly (string, string[])[] Restoran =
     {
         ("Döner", new[] { "doner", "iskender", "durum doner" }),
         ("Burger", new[] { "burger", "hamburger", "cheeseburger" }),
