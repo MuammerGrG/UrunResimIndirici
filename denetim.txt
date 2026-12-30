@@ -1,0 +1,50 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+
+The following sources were used:
+   https://api.nuget.org/v3/index.json
+   C:\Program Files (x86)\Microsoft SDKs\NuGetPackages\
+
+The given project `Motor` has no vulnerable packages given the current sources.
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+
+The following sources were used:
+   https://api.nuget.org/v3/index.json
+   C:\Program Files (x86)\Microsoft SDKs\NuGetPackages\
+
+Project `Motor` has the following updates to its packages
+   [net10.0]: 
+   Top-level Package                                 Requested   Resolved   Latest 
+   > ClosedXML                                       0.102.3     0.102.3    0.105.1
+   > Microsoft.Data.Sqlite                           10.0.16     10.0.16    11.0.1 
+   > Npgsql                                          8.0.5       8.0.5      11.0.0 
+   > PDFtoImage                                      4.1.1       4.1.1      6.1.0  
+   > SkiaSharp                                       2.88.9      2.88.9     4.159.0
+   > SkiaSharp.NativeAssets.Win32                    2.88.9      2.88.9     4.159.0
+   > System.IO.Packaging                             10.0.16     10.0.16    11.0.1 
+   > System.Security.Cryptography.ProtectedData      10.0.16     10.0.16    11.0.1 
+
+   Transitive Package                                           Resolved     Latest    
+   > bblanchon.PDFium.Linux                                     130.0.6721   162.0.8244
+   > bblanchon.PDFium.macOS                                     130.0.6721   162.0.8244
+   > DocumentFormat.OpenXml                                     2.16.0       3.5.1     
+   > ExcelNumberFormat                                          1.1.0        1.2.0     
+   > Irony.NetCore                                              1.0.11       1.1.11    
+   > Microsoft.Data.Sqlite.Core                                 10.0.16      11.0.1    
+   > Microsoft.Extensions.DependencyInjection.Abstractions      8.0.0        11.0.1    
+   > Microsoft.Extensions.Logging.Abstractions                  8.0.0        11.0.1    
+   > Microsoft.NETCore.Platforms                                1.1.0        7.0.4     
+   > NETStandard.Library                                        1.6.1        2.0.3     
+   > SixLabors.Fonts                                            1.0.0        3.2.1     
+   > SkiaSharp.NativeAssets.Linux.NoDependencies                2.88.8       4.159.0   
+   > SkiaSharp.NativeAssets.macOS                               2.88.9       4.159.0   
+   > SkiaSharp.NativeAssets.WebAssembly                         2.88.8       4.159.0   
+   > SQLitePCLRaw.bundle_e_sqlite3                              2.1.14       3.0.5     
+   > SQLitePCLRaw.core                                          2.1.14       3.0.5     
+   > SQLitePCLRaw.lib.e_sqlite3                                 2.1.14       3.53.3    
+   > SQLitePCLRaw.provider.e_sqlite3                            2.1.14       3.0.5     
+   > Sungaila.PDFium.BlazorWebAssembly                          131.0.6728   160.0.8193
+   > XLParser                                                   1.5.2        1.7.5     
+
+found 0 vulnerabilities

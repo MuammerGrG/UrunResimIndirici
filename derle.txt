@@ -1,0 +1,114 @@
+  Determining projects to restore...
+  Restored D:\a\UrunResimIndirici\UrunResimIndirici\motor\Motor.csproj (in 8.55 sec).
+D:\a\UrunResimIndirici\UrunResimIndirici\motor\Excel.cs(66,14): warning CS0219: The variable 'kategorili' is assigned but its value is never used [D:\a\UrunResimIndirici\UrunResimIndirici\motor\Motor.csproj]
+  Motor -> D:\a\UrunResimIndirici\UrunResimIndirici\motor\bin\Release\net10.0\win-x64\Motor.dll
+  Motor -> D:\a\UrunResimIndirici\UrunResimIndirici\motor-cikti\
+{"olay":"hazir","surum":"4.4.0"}
+{"id":1,"tamam":true,"sonuc":{"kategoriler":[{"yol":"Döner","urunler":[{"ad":"Tavuk Döner Az 150","arama":"Tavuk Döner Az 150","fiyat":null,"porsiyonlar":[],"resim":null},{"ad":"Tavuk Döner Tam 200","arama":"Tavuk Döner Tam 200","fiyat":null,"porsiyonlar":[],"resim":null}]}],"odeme":[],"basliksiz":false,"urunSayisi":2}}
+npm warn deprecated rimraf@2.6.3: Rimraf versions prior to v4 are no longer supported
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it. Check out lru-cache if you want a good and tested way to coalesce async requests by a key value, which is much more comprehensive and powerful.
+npm warn deprecated lodash.isequal@4.5.0: This package is deprecated. Use require('node:util').isDeepStrictEqual instead.
+npm warn deprecated glob@7.2.3: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+npm warn deprecated boolean@3.2.0: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
+
+added 294 packages in 8s
+  • electron-builder  version=26.18.0 os=10.0.26100
+  • loaded configuration  file=package.json ("build" field)
+  • executing @electron/rebuild  electronVersion=45.8.2 arch=x64 buildFromSource=false workspaceRoot=D:\a\UrunResimIndirici\UrunResimIndirici\arayuz projectDir=./ appDir=./
+  • installing native dependencies  arch=x64
+  • completed installing native dependencies
+  • packaging       platform=win32 arch=x64 electron=45.8.2 appOutDir=dist\win-unpacked
+  • downloaded      label=electron progress=100%
+  • downloaded electron zip extracted successfully  output=D:\a\UrunResimIndirici\UrunResimIndirici\arayuz\dist\win-unpacked
+  • searching for node modules  pm=npm searchDir=D:\a\UrunResimIndirici\UrunResimIndirici\arayuz
+  • updating asar integrity executable resource  executablePath=dist\win-unpacked\UrunResim.exe
+  • executing @electron/fuses  electronPath=dist\win-unpacked\UrunResim.exe
+  • no code signing certificate configured, signing is skipped  path=dist\win-unpacked\UrunResim.exe
+  • building        target=nsis file=dist\UrunResimIndirici-Kurulum-4.4.0.exe archs=x64 oneClick=false perMachine=false
+  • downloaded      label=7zip-win-x64.tar.gz progress=100%
+  • downloaded      label=nsis-3.0.4.1.7z progress=100%
+  • no code signing certificate configured, signing is skipped  path=C:\Users\RUNNER~1\AppData\Local\Temp\t-hIMSxw\elevate-staging-1\resources\elevate.exe
+  • downloaded      label=nsis-resources-3.4.1.7z progress=100%
+  • no code signing certificate configured, signing is skipped  path=dist\UrunResimIndirici-Kurulum-4.4.0.__uninstaller.exe
+  • no code signing certificate configured, signing is skipped  path=dist\UrunResimIndirici-Kurulum-4.4.0.exe
+  • building block map  blockMapFile=dist\UrunResimIndirici-Kurulum-4.4.0.exe.blockmap
+
+Name                                         Length
+----                                         ------
+win-unpacked                                 
+builder-debug.yml                            7802
+latest.yml                                   367
+UrunResimIndirici-Kurulum-4.4.0.exe          167629304
+UrunResimIndirici-Kurulum-4.4.0.exe.blockmap 177067
+
+
+Kurulum çıkış kodu: 0
+Kurulan: C:\Users\runneradmin\AppData\Local\Programs\UrunResim\UrunResim.exe
+Program 12 sn sonra açık: True
+
+ProcessName   Id
+-----------   --
+Motor       5268
+UrunResim   2768
+UrunResim   5136
+UrunResim   7760
+UrunResim   8580
+
+
+Düz son_log.txt yok: True
+[PostgreSQL]
+08:28:04 [motor] Motor v4.4.0 başladı
+08:28:04 [arayuz] Ürün Resim İndirici v4.4.0 açıldı
+08:28:05 [motor] PostgreSQL 17.12 indiriliyor (bir kez, ~390 MB)...
+08:28:05 [motor] PostgreSQL indiriliyor… %0
+08:28:05 [motor] PostgreSQL indiriliyor… %10
+08:28:05 [arayuz] arayüz: arayüz hazır (app.js:1282)
+08:28:05 [motor] PostgreSQL indiriliyor… %20
+08:28:06 [motor] PostgreSQL indiriliyor… %30
+08:28:06 [motor] PostgreSQL indiriliyor… %40
+08:28:06 [motor] PostgreSQL indiriliyor… %50
+08:28:06 [motor] PostgreSQL indiriliyor… %60
+08:28:06 [motor] PostgreSQL indiriliyor… %70
+08:28:07 [motor] PostgreSQL indiriliyor… %80
+08:28:07 [motor] PostgreSQL indiriliyor… %90
+08:28:07 [motor] PostgreSQL indiriliyor… %100
+08:28:08 [motor] PostgreSQL açılıyor (bin, lib, share)...
+08:28:09 [motor] Veritabanı ilk kez hazırlanıyor (initdb)...
+08:28:14 [motor] Veritabanı başlatılıyor...
+08:28:16 [motor] Ayarlar veritabanına taşındı (API anahtarları şifreli).
+08:28:16 [motor] 1 şifreli günlük dosyası (19 satır) veritabanına taşındı, dosyalar silindi.
+08:28:16 [motor] Veritabanı çalışıyor (PostgreSQL 17.12, 127.0.0.1:1959).
+08:28:18 [motor] Motor v4.4.0 başladı
+08:28:18 [motor] Veritabanı başlatılıyor...
+08:28:18 [motor] Çalışan veritabanı sunucusu bulundu (PID 8764, port 1959).
+08:28:18 [motor] 1 şifreli günlük dosyası (3 satır) veritabanına taşındı, dosyalar silindi.
+08:28:18 [motor] Veritabanı çalışıyor (PostgreSQL 17.12, 127.0.0.1:1959).
+
+Galeri resmi: 08:28:19 [arayuz] RESIM_DENEME genislik=600
+{"olay":"hazir","surum":"4.4.0"}
+{"olay":"log","id":2,"metin":"  … Tavuk Dürüm  [arama: Tavuk Dürüm Dönerler]"}
+{"olay":"log","id":1,"metin":"  … Kutu Kola  [arama: Kutu Kola içecek]"}
+{"olay":"log","id":1,"metin":"  ✓ Kutu Kola (1/1)"}
+{"id":1,"tamam":true,"sonuc":{"durum":"indi","resim":"C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\arama_deneme\\İçecekler\\Kutu Kola.jpg"}}
+{"olay":"log","id":2,"metin":"  ✓ Tavuk Dürüm (1/1)"}
+{"id":2,"tamam":true,"sonuc":{"durum":"indi","resim":"C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\arama_deneme\\Dönerler\\Tavuk Dürüm.jpg"}}
+{"id":2,"tamam":true,"sonuc":null}
+{"olay":"log","id":0,"metin":"Veritabanı başlatılıyor..."}
+{"durum":"baslatiliyor","mesaj":"Veritabanı başlatılıyor...","port":null,"yuzde":null,"surum":"17.12-3","depo":"dosya","kapali":false,"klasor":"C:\\Users\\runneradmin\\AppData\\Local\\UrunResimIndirici\\pgveri","olay":"vt","id":0}
+{"olay":"log","id":0,"metin":"1 şifreli günlük dosyası (9 satır) veritabanına taşındı, dosyalar silindi."}
+{"olay":"log","id":0,"metin":"Veritabanı çalışıyor (PostgreSQL 17.12, 127.0.0.1:1959)."}
+{"durum":"calisiyor","mesaj":"Veritabanı çalışıyor (PostgreSQL 17.12, 127.0.0.1:1959).","port":1959,"yuzde":null,"surum":"17.12-3","depo":"pg","kapali":false,"klasor":"C:\\Users\\runneradmin\\AppData\\Local\\UrunResimIndirici\\pgveri","olay":"vt","id":0}
+{"id":1,"tamam":true,"sonuc":{"durum":"calisiyor","mesaj":"Veritabanı çalışıyor (PostgreSQL 17.12, 127.0.0.1:1959).","port":1959,"yuzde":null,"surum":"17.12-3","depo":"pg","kapali":false,"klasor":"C:\\Users\\runneradmin\\AppData\\Local\\UrunResimIndirici\\pgveri"}}
+VT durum: {"id":4,"tamam":true,"sonuc":{"durum":"calisiyor","mesaj":"Veritabanı çalışıyor (PostgreSQL 17.12, 127.0.0.1:1959).","port":1959,"yuzde":null,"surum":"17.12-3","depo":"pg","kapali":false,"klasor":"C:\\Users\\runneradmin\\AppData\\Local\\UrunResimIndirici\\pgveri"}}
+VT günlük: CI_VT_DENEME bulundu = True; kaynak = PostgreSQL
+VT yedek: {"id":5,"tamam":true,"sonuc":{"hedef":"C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\vt_yedek.sql"}} ; boyut 17184
+VT yedekte düz anahtar/günlük yok: True
+postgres süreçleri sonra: 14
+Yayındaki sürüm (UrunResimIndirici-Kurulum-4.3.0.exe), 1. deneme: çıkış kodu 0
+Eski sürüm ayar yazdı: tamam=True depo=pg
+Eski sürüm ayar yazdı: tamam=True depo=dosya
+Yeni sürüm (UrunResimIndirici-Kurulum-4.4.0.exe) üstüne kuruldu: çıkış kodu 0
+Kendiliğinden açıldı: True ; açılan: C:\Users\runneradmin\AppData\Local\Programs\UrunResim\UrunResim.exe ; kayıtlı sürüm: 4.4.0 ; exe: 4.4.0.0
+Yeni sürüm ayarları okudu: True ; depo=pg
+Yeni sürüm ayarları okudu: True ; depo=dosya
+Masaüstü kısayolu: True
